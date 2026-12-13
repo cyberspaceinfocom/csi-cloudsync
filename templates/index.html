@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSI CloudSync — Universal Backup &amp; Sync</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #111b2e;
+      --panel-2: #16223a;
+      --border: #253657;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --blue: #3b82f6;
+      --blue-d: #2563eb;
+      --green: #10b981;
+      --green-d: #059669;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #8b5cf6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 14px 22px; background: var(--panel);
+      border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-logo {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--green), var(--blue));
+      display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #fff;
+    }
+    .brand h1 { margin: 0; font-size: 18px; }
+    .brand small { color: var(--muted); display: block; font-size: 12px; }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill {
+      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill b { color: var(--text); }
+    .wrap { max-width: 1320px; margin: 20px auto; padding: 0 18px 40px; }
+    .btn {
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+      display: inline-flex; align-items: center; gap: 6px; transition: .15s;
+    }
+    .btn:hover { filter: brightness(1.12); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-primary { background: var(--blue); border-color: var(--blue-d); color: #fff; }
+    .btn-green { background: var(--green); border-color: var(--green-d); color: #04130d; }
+    .btn-amber { background: var(--amber); border-color: #d97706; color: #1a1102; }
+    .btn-red { background: var(--red); border-color: #dc2626; color: #fff; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; margin-bottom: 18px;
+    }
+    .card-title {
+      margin: 0 0 12px; font-size: 15px; display: flex; align-items: center;
+      justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .dual-pane {
+      display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: stretch;
+    }
+    @media (max-width: 900px) {
+      .dual-pane { grid-template-columns: 1fr; }
+      .swap-col { justify-content: center; }
+    }
+    .pane {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .pane-head { display: flex; align-items: center; justify-content: space-between; }
+    .pane-badge {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+      padding: 3px 8px; border-radius: 6px;
+    }
+    .badge-src { background: rgba(59,130,246,.18); color: #93c5fd; }
+    .badge-dst { background: rgba(16,185,129,.18); color: #6ee7b7; }
+    .swap-col { display: flex; align-items: center; }
+    .swap-btn {
+      width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); font-size: 18px; cursor: pointer;
+    }
+    .swap-btn:hover { background: var(--blue); color: #fff; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-size: 13px;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--blue); }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      font-size: 11px; padding: 4px 8px; border-radius: 999px; cursor: pointer;
+      background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+    }
+    .chip:hover { border-color: var(--blue); color: var(--text); }
+    .mode-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0;
+    }
+    @media (max-width: 720px) { .mode-grid { grid-template-columns: 1fr; } }
+    .mode-opt {
+      background: var(--panel-2); border: 2px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; cursor: pointer; transition: .15s;
+    }
+    .mode-opt.active { border-color: var(--green); background: rgba(16,185,129,.1); }
+    .mode-opt b { display: block; font-size: 13px; }
+    .mode-opt small { color: var(--muted); font-size: 11px; }
+    .action-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+    }
+    .extra-opts { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-top: 10px; }
+    @media (max-width: 720px) { .extra-opts { grid-template-columns: 1fr; } }
+    .progress-bar-bg {
+      height: 14px; background: var(--bg); border-radius: 999px; overflow: hidden;
+      border: 1px solid var(--border); margin: 8px 0;
+    }
+    .progress-bar-fill {
+      height: 100%; background: linear-gradient(90deg, var(--blue), var(--green));
+      width: 0%; transition: width .4s ease;
+    }
+    .log-box {
+      background: #070d18; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; max-height: 210px; overflow: auto; white-space: pre-wrap; color: #cbd5e1;
+    }
+    .accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+    .acc-card {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .acc-type { font-size: 11px; color: #93c5fd; text-transform: uppercase; font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 12px; font-weight: 600; }
+    .tag {
+      display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    }
+    .tag-ok { background: rgba(16,185,129,.18); color: #6ee7b7; }
+    .tag-err { background: rgba(239,68,68,.18); color: #fca5a5; }
+    .tag-run { background: rgba(59,130,246,.2); color: #93c5fd; }
+    .tag-warn { background: rgba(245,158,11,.2); color: #fcd34d; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab {
+      padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .tab.active { background: var(--blue); border-color: var(--blue-d); color: #fff; }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(4,9,20,.78);
+      display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      width: 100%; max-width: 640px; max-height: 88vh; overflow: auto; padding: 20px;
+    }
+    .folder-list {
+      max-height: 300px; overflow: auto; border: 1px solid var(--border);
+      border-radius: 8px; background: var(--bg); margin: 10px 0;
+    }
+    .folder-item {
+      padding: 9px 12px; border-bottom: 1px solid rgba(37,54,87,.5);
+      display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 13px;
+    }
+    .folder-item:hover { background: var(--panel-2); }
+    .login-screen {
+      position: fixed; inset: 0; background: var(--bg); display: none;
+      align-items: center; justify-content: center; z-index: 100; padding: 18px;
+    }
+    .login-screen.open { display: flex; }
+    .login-card {
+      width: 100%; max-width: 390px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 16px; padding: 26px;
+    }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; background: var(--panel-2);
+      border: 1px solid var(--blue); color: var(--text); padding: 10px 16px;
+      border-radius: 10px; font-size: 13px; z-index: 200; display: none;
+    }
+  </style>
+</head>
+<body>
+  <!-- LOGIN OVERLAY -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="brand" style="margin-bottom:18px;">
+        <div class="brand-logo">CS</div>
+        <div>
+          <h1>CSI CloudSync</h1>
+          <small>Universal Backup &amp; Sync (rclone + FreeFileSync UI)</small>
+        </div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label>Username</label>
+        <input id="loginUser" value="shreeram" autocomplete="username" />
+      </div>
+      <div style="margin-bottom:16px;">
+        <label>Password</label>
+        <input id="loginPass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter') doLogin()" />
+      </div>
+      <button class="btn btn-primary" style="width:100%; justify-content:center;" onclick="doLogin()">Sign In</button>
+      <div id="loginErr" style="color:var(--red); font-size:12px; margin-top:10px;"></div>
+    </div>
+  </div>
+
+  <!-- TOP BAR -->
+  <div class="topbar">
+    <div class="brand">
+      <div class="brand-logo">⇄</div>
+      <div>
+        <h1>CSI CloudSync</h1>
+        <small>FreeFileSync-style Visual Sync • OneDrive, Google Drive, LAN/VPN/Remote PCs, Nextcloud &amp; S3</small>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="pill" id="rcloneVerPill">rclone: <b>loading...</b></span>
+      <span class="pill">Accounts: <b id="accCount">0</b></span>
+      <button class="btn btn-primary" onclick="openAccountModal()">+ Connect Account / Cloud / PC</button>
+      <button class="btn btn-sm" onclick="doLogout()">Logout</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <!-- FREEFILESYNC DUAL-PANE WORKSPACE -->
+    <div class="card">
+      <div class="card-title">
+        <span>⚡ Quick Backup &amp; Sync (FreeFileSync Style)</span>
+        <span style="font-size:12px; color:var(--muted);">Select Left (Source) &amp; Right (Destination) → Compare or Start Backup</span>
+      </div>
+
+      <div class="dual-pane">
+        <!-- LEFT PANE (SOURCE) -->
+        <div class="pane">
+          <div class="pane-head">
+            <span class="pane-badge badge-src">LEFT — SOURCE (From)</span>
+            <button class="btn btn-sm" onclick="openAccountModal()">+ Add Account</button>
+          </div>
+          <div>
+            <label>Account / Location</label>
+            <select id="srcRemote" onchange="onRemoteChange('src')"></select>
+          </div>
+          <div>
+            <label>Folder Path</label>
+            <div class="row">
+              <input id="srcPath" value="/mnt/480/urbackup" placeholder="/mnt/480/urbackup or folder/path" />
+              <button class="btn" onclick="openBrowser('src')">📁 Browse</button>
+            </div>
+          </div>
+          <div id="srcPresets" class="chips"></div>
+        </div>
+
+        <!-- CENTER SWAP -->
+        <div class="swap-col">
+          <button class="swap-btn" title="Swap Left & Right" onclick="swapSides()">⇄</button>
+        </div>
+
+        <!-- RIGHT PANE (DESTINATION) -->
+        <div class="pane">
+          <div class="pane-head">
+            <span class="pane-badge badge-dst">RIGHT — DESTINATION (To)</span>
+            <button class="btn btn-sm" onclick="openAccountModal()">+ Connect Cloud / PC</button>
+          </div>
+          <div>
+            <label>Account / Location</label>
+            <select id="dstRemote" onchange="onRemoteChange('dst')"></select>
+          </div>
+          <div>
+            <label>Folder Path</label>
+            <div class="row">
+              <input id="dstPath" value="/mnt/2402" placeholder="Leave blank for cloud root or choose folder" />
+              <button class="btn" onclick="openBrowser('dst')">📁 Browse</button>
+            </div>
+          </div>
+          <div id="dstPresets" class="chips"></div>
+        </div>
+      </div>
+
+      <!-- SYNC MODE SELECTOR -->
+      <div class="mode-grid">
+        <div class="mode-opt active" data-mode="copy" onclick="selectMode('copy')">
+          <b>🛡️ Safe Backup (Copy)</b>
+          <small>Copies new &amp; updated files Left → Right. Never deletes destination files.</small>
+        </div>
+        <div class="mode-opt" data-mode="mirror" onclick="selectMode('mirror')">
+          <b>🪞 Exact Mirror (Sync)</b>
+          <small>Makes Right an exact 1:1 copy of Left (deletes removed files on Right).</small>
+        </div>
+        <div class="mode-opt" data-mode="twoway" onclick="selectMode('twoway')">
+          <b>⇄ Two-Way Sync (Bisync)</b>
+          <small>Syncs changes in both directions between Left and Right.</small>
+        </div>
+      </div>
+
+      <!-- OPTIONAL FILTERS & SCHEDULE -->
+      <div class="extra-opts">
+        <div>
+          <label>Exclude Patterns (comma separated, optional)</label>
+          <input id="excludesInput" placeholder="e.g. *.tmp, node_modules/**, .git/**" />
+        </div>
+        <div>
+          <label>Speed Limit (optional)</label>
+          <input id="bwlimitInput" placeholder="e.g. 10M (blank = unlimited)" />
+        </div>
+        <div>
+          <label>Auto Schedule (when saving job)</label>
+          <select id="scheduleInput">
+            <option value="manual">Manual Only</option>
+            <option value="hourly">Every Hour</option>
+            <option value="every_6h">Every 6 Hours</option>
+            <option value="daily_02:00">Daily at 02:00 AM</option>
+            <option value="weekly_sun_03:00">Weekly (Sunday 03:00 AM)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <div class="row" style="flex-wrap:wrap;">
+          <button class="btn btn-amber" id="compareBtn" onclick="runCompare()">🔍 Compare (Preview)</button>
+          <button class="btn btn-green" id="startBtn" onclick="startSync()">▶ Start Backup / Sync</button>
+        </div>
+        <div class="row" style="flex-wrap:wrap;">
+          <input id="profileNameInput" style="width:220px;" placeholder="Job name (e.g. UrBackup → OneDrive)" />
+          <button class="btn btn-primary" onclick="saveProfile()">💾 Save Job</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- LIVE PROGRESS / COMPARE OUTPUT -->
+    <div id="liveCard" class="card" style="display:none;">
+      <div class="card-title">
+        <span id="liveTitle">Live Progress</span>
+        <div class="row">
+          <span id="liveBadge" class="tag tag-run">RUNNING</span>
+          <button id="stopJobBtn" class="btn btn-red btn-sm" style="display:none;" onclick="stopCurrentJob()">■ Stop</button>
+        </div>
+      </div>
+      <div id="progressSection" style="display:none;">
+        <div class="row" style="justify-content:space-between; font-size:13px;">
+          <span id="progStats">Starting...</span>
+          <b id="progPct">0%</b>
+        </div>
+        <div class="progress-bar-bg"><div id="progBar" class="progress-bar-fill"></div></div>
+        <div id="progFile" style="font-size:12px; color:var(--muted); margin-bottom:8px;"></div>
+        <div id="progLogs" class="log-box"></div>
+      </div>
+      <div id="compareSection" style="display:none;">
+        <div id="compareSummary" style="margin-bottom:10px; font-size:13px;"></div>
+        <div style="max-height:260px; overflow:auto;">
+          <table>
+            <thead><tr><th>Action</th><th>File</th></tr></thead>
+            <tbody id="compareBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- CONNECTED ACCOUNTS -->
+    <div class="card">
+      <div class="card-title">
+        <span>☁️ Connected Cloud Accounts &amp; Remote PCs</span>
+        <button class="btn btn-sm btn-primary" onclick="openAccountModal()">+ Connect New</button>
+      </div>
+      <div id="accountsGrid" class="accounts-grid"></div>
+    </div>
+
+    <!-- SAVED JOBS & RUN HISTORY -->
+    <div class="card">
+      <div class="tabs">
+        <div class="tab active" id="tabProfiles" onclick="switchBottomTab('profiles')">📋 Saved Backup Jobs</div>
+        <div class="tab" id="tabHistory" onclick="switchBottomTab('history')">🕒 Run History</div>
+      </div>
+      <div id="profilesPane">
+        <div style="overflow:auto;">
+          <table>
+            <thead>
+              <tr><th>Job Name</th><th>Source → Destination</th><th>Mode / Schedule</th><th>Last Run</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="profilesBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="historyPane" style="display:none;">
+        <div style="overflow:auto;">
+          <table>
+            <thead>
+              <tr><th>Time</th><th>Job</th><th>Source → Dest</th><th>Status</th><th>Summary</th></tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOLDER BROWSER MODAL -->
+  <div id="browserModal" class="modal-bg">
+    <div class="modal">
+      <div class="card-title">
+        <span id="browserTitle">📁 Browse Folder</span>
+        <button class="btn btn-sm" onclick="closeModal('browserModal')">✕</button>
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <button class="btn btn-sm" onclick="browserGoUp()">⬆ Up</button>
+        <input id="browserCurrentPath" readonly />
+        <button class="btn btn-sm" onclick="browserNewFolder()">+ New Folder</button>
+      </div>
+      <div id="browserList" class="folder-list"></div>
+      <div class="row" style="justify-content:flex-end;">
+        <button class="btn" onclick="closeModal('browserModal')">Cancel</button>
+        <button class="btn btn-green" onclick="confirmBrowserSelection()">✓ Select This Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONNECT ACCOUNT WIZARD MODAL -->
+  <div id="accountModal" class="modal-bg">
+    <div class="modal">
+      <div class="card-title">
+        <span>🔌 Connect Cloud Account / Remote PC / NAS</span>
+        <button class="btn btn-sm" onclick="closeModal('accountModal')">✕</button>
+      </div>
+      <div class="tabs">
+        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ OneDrive / Google Drive / Dropbox</div>
+        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ Remote PC / VPN / Nextcloud / S3</div>
+      </div>
+
+      <!-- CLOUD OAUTH -->
+      <div id="modalCloudPane">
+        <div style="margin-bottom:10px;">
+          <label>Provider</label>
+          <select id="oauthProvider">
+            <option value="onedrive">Microsoft OneDrive (Personal / Business / SharePoint)</option>
+            <option value="drive">Google Drive</option>
+            <option value="dropbox">Dropbox</option>
+          </select>
+        </div>
+        <div style="margin-bottom:12px;">
+          <label>Account Name (short name, no spaces)</label>
+          <input id="oauthName" value="my_onedrive" placeholder="e.g. office_onedrive or gdrive_backup" />
+        </div>
+        <button class="btn btn-primary" id="startOauthBtn" onclick="startOAuth()">🔐 Start 1-Click Browser Login</button>
+
+        <div id="oauthBox" style="display:none; margin-top:14px; padding:12px; background:var(--panel-2); border:1px solid var(--blue); border-radius:10px;">
+          <div id="oauthStatusText" style="font-size:13px; margin-bottom:10px;">Waiting for login...</div>
+          <a id="oauthLinkBtn" href="#" target="_blank" class="btn btn-green" style="text-decoration:none; display:none;">🌐 Open Microsoft / Google Sign-In Page</a>
+          <div style="margin-top:10px; font-size:11px; color:var(--muted);">
+            On this server's browser (<code>127.0.0.1:8091</code>), login completes automatically after you sign in.
+            If you are on another PC, run <code>rclone authorize onedrive</code> there and paste the token JSON below:
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <input id="manualTokenInput" placeholder='Optional: paste {"access_token":...} token JSON' />
+            <button class="btn btn-sm" onclick="submitManualToken()">Save Token</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- DIRECT REMOTE (SFTP/SMB/WEBDAV/FTP/S3) -->
+      <div id="modalRemotePane" style="display:none;">
+        <div class="row" style="margin-bottom:10px;">
+          <div style="flex:1;">
+            <label>Connection Type</label>
+            <select id="remType" onchange="onRemTypeChange()">
+              <option value="sftp">SFTP / SSH (Remote Linux / Mac / Windows PC / VPN)</option>
+              <option value="smb">SMB / Windows Shared Folder (LAN / VPN)</option>
+              <option value="webdav">Nextcloud / WebDAV</option>
+              <option value="ftp">FTP / FTPS Server</option>
+              <option value="s3">Amazon S3 / Backblaze B2 / Cloudflare R2</option>
+            </select>
+          </div>
+          <div style="flex:1;">
+            <label>Account Name</label>
+            <input id="remName" placeholder="e.g. office_pc or nextcloud_files" />
+          </div>
+        </div>
+
+        <div id="remHostFields">
+          <div class="row" style="margin-bottom:10px;">
+            <div style="flex:2;"><label>Host / IP / VPN IP</label><input id="remHost" placeholder="192.168.1.50 or backup.example.com" /></div>
+            <div style="flex:1;"><label>Port</label><input id="remPort" value="22" /></div>
+          </div>
+        </div>
+        <div id="remWebdavFields" style="display:none; margin-bottom:10px;">
+          <label>WebDAV URL (Nextcloud example pre-filled)</label>
+          <input id="remUrl" value="https://cloud.cyberspaceinfocom.com/remote.php/dav/files/USERNAME/" />
+        </div>
+        <div id="remUserFields" class="row" style="margin-bottom:10px;">
+          <div style="flex:1;"><label>Username</label><input id="remUser" /></div>
+          <div style="flex:1;"><label>Password</label><input id="remPass" type="password" /></div>
+        </div>
+        <div id="remS3Fields" style="display:none;">
+          <div class="row" style="margin-bottom:10px;">
+            <div style="flex:1;"><label>Access Key ID</label><input id="remS3Key" /></div>
+            <div style="flex:1;"><label>Secret Access Key</label><input id="remS3Secret" type="password" /></div>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <div style="flex:1;"><label>Endpoint (optional)</label><input id="remS3Endpoint" placeholder="s3.amazonaws.com" /></div>
+            <div style="flex:1;"><label>Region</label><input id="remS3Region" placeholder="ap-south-1" /></div>
+          </div>
+        </div>
+        <button class="btn btn-green" onclick="saveDirectRemote()">✓ Save &amp; Connect Account</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+<script>
+let state = {
+  remotes: [],
+  presets: [],
+  mode: 'copy',
+  currentJobId: null,
+  pollTimer: null,
+  oauthTimer: null,
+  browserSide: 'src',
+  browserRemote: 'local',
+  browserPath: '/mnt/480',
+  browserParent: '/',
+};
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(() => t.style.display = 'none', 3600);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) {
+    document.getElementById('loginScreen').classList.add('open');
+    throw new Error('Login required');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+async function checkAuth() {
+  const r = await fetch('/api/auth/me').then(x => x.json());
+  if (!r.authenticated) {
+    document.getElementById('loginScreen').classList.add('open');
+    return false;
+  }
+  document.getElementById('loginScreen').classList.remove('open');
+  return true;
+}
+
+async function doLogin() {
+  const username = document.getElementById('loginUser').value.trim();
+  const password = document.getElementById('loginPass').value;
+  document.getElementById('loginErr').textContent = '';
+  try {
+    await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+    document.getElementById('loginScreen').classList.remove('open');
+    await loadAll();
+  } catch (e) {
+    document.getElementById('loginErr').textContent = e.message;
+  }
+}
+
+async function doLogout() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  document.getElementById('loginScreen').classList.add('open');
+}
+
+function selectMode(m) {
+  state.mode = m;
+  document.querySelectorAll('.mode-opt').forEach(el => {
+    el.classList.toggle('active', el.dataset.mode === m);
+  });
+}
+
+function swapSides() {
+  const sr = document.getElementById('srcRemote').value;
+  const sp = document.getElementById('srcPath').value;
+  document.getElementById('srcRemote').value = document.getElementById('dstRemote').value;
+  document.getElementById('srcPath').value = document.getElementById('dstPath').value;
+  document.getElementById('dstRemote').value = sr;
+  document.getElementById('dstPath').value = sp;
+  renderPresetChips();
+}
+
+function populateSelects() {
+  ['srcRemote', 'dstRemote'].forEach(id => {
+    const sel = document.getElementById(id);
+    const prev = sel.value || 'local';
+    sel.innerHTML = `<option value="local">💻 Local Server (shreeram-ka-server)</option>` +
+      state.remotes.map(r => `<option value="${r.name}">☁️ ${r.name} (${r.type}${r.info ? ' • ' + r.info : ''})</option>`).join('');
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  });
+  document.getElementById('accCount').textContent = state.remotes.length;
+  renderAccounts();
+  renderPresetChips();
+}
+
+function onRemoteChange(side) {
+  const rem = document.getElementById(side + 'Remote').value;
+  const inp = document.getElementById(side + 'Path');
+  if (rem === 'local' && !inp.value.startsWith('/')) inp.value = '/mnt/480';
+  if (rem !== 'local' && inp.value.startsWith('/')) inp.value = '';
+  renderPresetChips();
+}
+
+function renderPresetChips() {
+  ['src', 'dst'].forEach(side => {
+    const box = document.getElementById(side + 'Presets');
+    const rem = document.getElementById(side + 'Remote').value;
+    if (rem !== 'local') {
+      box.innerHTML = `<span class="chip" onclick="document.getElementById('${side}Path').value=''">Root (/)</span>
+        <span class="chip" onclick="document.getElementById('${side}Path').value='CSI_Server_Backups'">CSI_Server_Backups</span>`;
+      return;
+    }
+    box.innerHTML = state.presets.map(p =>
+      `<span class="chip" onclick="document.getElementById('${side}Path').value='${p.path}'">${p.label.split(' (')[0]}</span>`
+    ).join('');
+  });
+}
+
+function renderAccounts() {
+  const grid = document.getElementById('accountsGrid');
+  if (!state.remotes.length) {
+    grid.innerHTML = `<div style="color:var(--muted); font-size:13px;">No cloud or remote accounts connected yet. Click <b>+ Connect Account / Cloud / PC</b> above to add OneDrive, Google Drive, SFTP, SMB, or Nextcloud.</div>`;
+    return;
+  }
+  grid.innerHTML = state.remotes.map(r => `
+    <div class="acc-card">
+      <div class="acc-type">${r.type}</div>
+      <div style="font-weight:700; font-size:14px;">${r.name}</div>
+      <div style="font-size:12px; color:var(--muted); word-break:break-all;">${r.info || 'Connected'}</div>
+      <div class="row" style="margin-top:6px;">
+        <button class="btn btn-sm" onclick="testAccount('${r.name}')">Test</button>
+        <button class="btn btn-sm btn-green" onclick="useAsDest('${r.name}')">Use as Dest</button>
+        <button class="btn btn-sm btn-red" onclick="deleteAccount('${r.name}')">✕</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function useAsDest(name) {
+  document.getElementById('dstRemote').value = name;
+  document.getElementById('dstPath').value = 'CSI_Backups';
+  renderPresetChips();
+  toast(`Destination set to ${name}:CSI_Backups`);
+}
+
+async function testAccount(name) {
+  toast(`Testing ${name}...`);
+  try {
+    const r = await api(`/api/remotes/${encodeURIComponent(name)}/test`, { method: 'POST' });
+    if (r.status === 'ok') toast(`✓ ${name} connected! (${r.top_level_items} top-level items)`);
+    else toast(`✗ ${name} error: ${r.detail}`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function deleteAccount(name) {
+  if (!confirm(`Remove account "${name}"?`)) return;
+  try {
+    const r = await api(`/api/remotes/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    state.remotes = r.remotes;
+    populateSelects();
+    toast(`Removed ${name}`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+// ---------- Folder Browser ----------
+async function openBrowser(side) {
+  state.browserSide = side;
+  state.browserRemote = document.getElementById(side + 'Remote').value;
+  state.browserPath = document.getElementById(side + 'Path').value || (state.browserRemote === 'local' ? '/mnt/480' : '');
+  document.getElementById('browserModal').classList.add('open');
+  await loadBrowser(state.browserPath);
+}
+
+async function loadBrowser(path) {
+  document.getElementById('browserTitle').textContent = `📁 Browse: ${state.browserRemote === 'local' ? 'Local Server' : state.browserRemote}`;
+  document.getElementById('browserCurrentPath').value = path || '/';
+  const list = document.getElementById('browserList');
+  list.innerHTML = `<div class="folder-item" style="color:var(--muted);">Loading folders...</div>`;
+  try {
+    const r = await api('/api/browse', {
+      method: 'POST',
+      body: JSON.stringify({ remote: state.browserRemote, path, include_files: false }),
+    });
+    state.browserPath = r.path;
+    state.browserParent = r.parent;
+    document.getElementById('browserCurrentPath').value = r.path || '/';
+    if (!r.entries.length) {
+      list.innerHTML = `<div class="folder-item" style="color:var(--muted);">(No subfolders — click "Select This Folder" to use here)</div>`;
+      return;
+    }
+    list.innerHTML = r.entries.map(e => `
+      <div class="folder-item" onclick='loadBrowser(${JSON.stringify(e.path)})'>
+        <span>📁 ${e.name}</span>
+        <span style="color:var(--muted); font-size:11px;">Open →</span>
+      </div>
+    `).join('');
+  } catch (e) {
+    list.innerHTML = `<div class="folder-item" style="color:var(--red);">${e.message}</div>`;
+  }
+}
+
+function browserGoUp() { loadBrowser(state.browserParent); }
+
+async function browserNewFolder() {
+  const name = prompt('New folder name:');
+  if (!name || !name.trim()) return;
+  const base = state.browserPath;
+  const full = state.browserRemote === 'local'
+    ? (base.replace(/\/+$/, '') + '/' + name.trim())
+    : (base ? base.replace(/\/+$/, '') + '/' + name.trim() : name.trim());
+  try {
+    await api('/api/mkdir', { method: 'POST', body: JSON.stringify({ remote: state.browserRemote, path: full }) });
+    toast(`Created folder: ${name}`);
+    await loadBrowser(state.browserPath);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+function confirmBrowserSelection() {
+  document.getElementById(state.browserSide + 'Path').value = state.browserPath;
+  closeModal('browserModal');
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+  if (id === 'accountModal' && state.oauthTimer) { clearInterval(state.oauthTimer); state.oauthTimer = null; }
+}
+
+// ---------- Connect Account Modal ----------
+function openAccountModal() {
+  document.getElementById('oauthBox').style.display = 'none';
+  document.getElementById('accountModal').classList.add('open');
+}
+
+function switchModalTab(tab) {
+  document.getElementById('mTabCloud').classList.toggle('active', tab === 'cloud');
+  document.getElementById('mTabRemote').classList.toggle('active', tab === 'remote');
+  document.getElementById('modalCloudPane').style.display = tab === 'cloud' ? 'block' : 'none';
+  document.getElementById('modalRemotePane').style.display = tab === 'remote' ? 'block' : 'none';
+}
+
+function onRemTypeChange() {
+  const t = document.getElementById('remType').value;
+  document.getElementById('remHostFields').style.display = (t === 'sftp' || t === 'ftp' || t === 'smb') ? 'block' : 'none';
+  document.getElementById('remWebdavFields').style.display = (t === 'webdav') ? 'block' : 'none';
+  document.getElementById('remUserFields').style.display = (t !== 's3') ? 'flex' : 'none';
+  document.getElementById('remS3Fields').style.display = (t === 's3') ? 'block' : 'none';
+  if (t === 'sftp') document.getElementById('remPort').value = '22';
+  if (t === 'ftp') document.getElementById('remPort').value = '21';
+  if (t === 'smb') document.getElementById('remPort').value = '445';
+}
+
+async function startOAuth() {
+  const provider = document.getElementById('oauthProvider').value;
+  const name = document.getElementById('oauthName').value.trim();
+  const box = document.getElementById('oauthBox');
+  const txt = document.getElementById('oauthStatusText');
+  const link = document.getElementById('oauthLinkBtn');
+  box.style.display = 'block';
+  link.style.display = 'none';
+  txt.textContent = 'Starting OAuth login listener...';
+  try {
+    const r = await api('/api/oauth/start', { method: 'POST', body: JSON.stringify({ name, provider }) });
+    if (r.auth_url) {
+      link.href = r.auth_url;
+      link.style.display = 'inline-flex';
+      txt.textContent = 'Click the green button below to sign in. Once approved, your account saves automatically!';
+    } else {
+      txt.textContent = r.error || 'Waiting for OAuth URL...';
+    }
+    if (state.oauthTimer) clearInterval(state.oauthTimer);
+    state.oauthTimer = setInterval(async () => {
+      try {
+        const s = await api(`/api/oauth/status/${r.session_id}`);
+        if (s.auth_url && link.style.display === 'none') {
+          link.href = s.auth_url;
+          link.style.display = 'inline-flex';
+        }
+        if (s.status === 'completed') {
+          clearInterval(state.oauthTimer);
+          toast(`✓ ${name} (${provider}) connected!`);
+          closeModal('accountModal');
+          await loadBootstrap();
+        } else if (s.status === 'failed' || s.status === 'timeout') {
+          clearInterval(state.oauthTimer);
+          txt.textContent = `Error: ${s.error}`;
+        }
+      } catch (_) {}
+    }, 1500);
+  } catch (e) {
+    txt.textContent = `Error: ${e.message}`;
+  }
+}
+
+async function submitManualToken() {
+  const provider = document.getElementById('oauthProvider').value;
+  const name = document.getElementById('oauthName').value.trim();
+  const token_json = document.getElementById('manualTokenInput').value.trim();
+  if (!token_json) return toast('Paste the JSON token first');
+  try {
+    const r = await api('/api/oauth/manual', { method: 'POST', body: JSON.stringify({ name, provider, token_json }) });
+    state.remotes = r.remotes;
+    populateSelects();
+    closeModal('accountModal');
+    toast(`✓ ${name} connected!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function saveDirectRemote() {
+  const payload = {
+    name: document.getElementById('remName').value.trim(),
+    type: document.getElementById('remType').value,
+    host: document.getElementById('remHost').value.trim(),
+    port: document.getElementById('remPort').value.trim(),
+    user: document.getElementById('remUser').value.trim(),
+    password: document.getElementById('remPass').value,
+    url: document.getElementById('remUrl').value.trim(),
+    vendor: 'nextcloud',
+    access_key_id: document.getElementById('remS3Key').value.trim(),
+    secret_access_key: document.getElementById('remS3Secret').value,
+    endpoint: document.getElementById('remS3Endpoint').value.trim(),
+    region: document.getElementById('remS3Region').value.trim(),
+  };
+  try {
+    const r = await api('/api/remotes/create', { method: 'POST', body: JSON.stringify(payload) });
+    state.remotes = r.remotes;
+    populateSelects();
+    closeModal('accountModal');
+    toast(`✓ Account "${payload.name}" saved!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+// ---------- Compare & Sync ----------
+function currentPairPayload() {
+  return {
+    source_remote: document.getElementById('srcRemote').value,
+    source_path: document.getElementById('srcPath').value.trim(),
+    dest_remote: document.getElementById('dstRemote').value,
+    dest_path: document.getElementById('dstPath').value.trim(),
+    mode: state.mode,
+    excludes: document.getElementById('excludesInput').value.trim(),
+    bwlimit: document.getElementById('bwlimitInput').value.trim(),
+    profile_name: document.getElementById('profileNameInput').value.trim() || 'Quick Sync',
+  };
+}
+
+async function runCompare() {
+  const btn = document.getElementById('compareBtn');
+  btn.disabled = true;
+  document.getElementById('liveCard').style.display = 'block';
+  document.getElementById('progressSection').style.display = 'none';
+  document.getElementById('compareSection').style.display = 'block';
+  document.getElementById('stopJobBtn').style.display = 'none';
+  document.getElementById('liveTitle').textContent = '🔍 Comparing Source vs Destination (Dry-Run)...';
+  document.getElementById('liveBadge').className = 'tag tag-run';
+  document.getElementById('liveBadge').textContent = 'COMPARING';
+  document.getElementById('compareBody').innerHTML = '';
+  document.getElementById('compareSummary').textContent = 'Scanning files...';
+  try {
+    const r = await api('/api/compare', { method: 'POST', body: JSON.stringify(currentPairPayload()) });
+    document.getElementById('liveTitle').textContent = `🔍 Compare Preview: ${r.source_spec} → ${r.dest_spec}`;
+    document.getElementById('liveBadge').className = 'tag tag-ok';
+    document.getElementById('liveBadge').textContent = `${r.total_changes} CHANGES`;
+    document.getElementById('compareSummary').innerHTML = r.total_changes === 0
+      ? '<b>✓ Already in sync!</b> No files need to be copied or updated.'
+      : `<b>${r.total_changes}</b> file change(s) ready to sync. ${r.note ? `<span style="color:var(--muted);">(${r.note})</span>` : ''}`;
+    document.getElementById('compareBody').innerHTML = r.changes.map(c => {
+      const cls = c.action === 'DELETE' ? 'tag-err' : (c.action === 'UPDATE' ? 'tag-warn' : 'tag-ok');
+      return `<tr><td><span class="tag ${cls}">${c.action}</span></td><td>${c.file}</td></tr>`;
+    }).join('');
+  } catch (e) {
+    document.getElementById('liveBadge').className = 'tag tag-err';
+    document.getElementById('liveBadge').textContent = 'ERROR';
+    document.getElementById('compareSummary').textContent = e.message;
+  } finally { btn.disabled = false; }
+}
+
+async function startSync() {
+  try {
+    const r = await api('/api/jobs/run', { method: 'POST', body: JSON.stringify(currentPairPayload()) });
+    trackJob(r.job.job_id);
+    toast('Backup / Sync started!');
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+function trackJob(jobId) {
+  state.currentJobId = jobId;
+  document.getElementById('liveCard').style.display = 'block';
+  document.getElementById('compareSection').style.display = 'none';
+  document.getElementById('progressSection').style.display = 'block';
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  pollJobs();
+  state.pollTimer = setInterval(pollJobs, 1200);
+}
+
+async function pollJobs() {
+  try {
+    const r = await api('/api/jobs/active');
+    const job = r.jobs.find(j => j.job_id === state.currentJobId) || r.jobs[0];
+    if (!job) return;
+    document.getElementById('liveTitle').textContent = `▶ ${job.profile_name}: ${job.source_spec} → ${job.dest_spec}`;
+    const mbDone = (job.bytes_done / (1024*1024)).toFixed(2);
+    const mbTot = (job.bytes_total / (1024*1024)).toFixed(2);
+    const spd = (job.speed_bps / (1024*1024)).toFixed(2);
+    document.getElementById('progStats').textContent =
+      `Files: ${job.files_done}/${job.files_total || job.files_done} • Data: ${mbDone} / ${mbTot} MiB • Speed: ${spd} MB/s` +
+      (job.eta_sec != null ? ` • ETA: ${job.eta_sec}s` : '');
+    document.getElementById('progPct').textContent = `${job.percent}%`;
+    document.getElementById('progBar').style.width = `${Math.min(100, job.percent)}%`;
+    document.getElementById('progFile').textContent = job.current_file ? `Transferring: ${job.current_file}` : job.summary;
+    document.getElementById('progLogs').textContent = (job.logs || []).join('\n') || job.summary;
+    const badge = document.getElementById('liveBadge');
+    const stopBtn = document.getElementById('stopJobBtn');
+    if (job.status === 'running') {
+      badge.className = 'tag tag-run'; badge.textContent = 'RUNNING'; stopBtn.style.display = 'inline-flex';
+    } else {
+      clearInterval(state.pollTimer);
+      stopBtn.style.display = 'none';
+      badge.className = job.status === 'success' ? 'tag tag-ok' : 'tag tag-err';
+      badge.textContent = job.status.toUpperCase();
+      loadProfiles(); loadHistory();
+    }
+  } catch (_) {}
+}
+
+async function stopCurrentJob() {
+  if (!state.currentJobId) return;
+  await api(`/api/jobs/${state.currentJobId}/stop`, { method: 'POST' });
+  toast('Stopping sync job...');
+}
+
+// ---------- Profiles & History ----------
+async function saveProfile() {
+  const p = currentPairPayload();
+  const name = document.getElementById('profileNameInput').value.trim();
+  if (!name) return toast('Enter a Job Name before saving');
+  try {
+    await api('/api/profiles', {
+      method: 'POST',
+      body: JSON.stringify({ ...p, name, schedule: document.getElementById('scheduleInput').value, enabled: true }),
+    });
+    toast(`✓ Saved job "${name}"`);
+    await loadProfiles();
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function loadProfiles() {
+  const r = await api('/api/profiles');
+  const tb = document.getElementById('profilesBody');
+  if (!r.profiles.length) {
+    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No saved backup jobs yet. Configure Left &amp; Right above and click <b>Save Job</b>.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = r.profiles.map(p => `
+    <tr>
+      <td><b>${p.name}</b></td>
+      <td style="font-size:12px;"><code>${p.source_remote}:${p.source_path}</code> → <code>${p.dest_remote}:${p.dest_path}</code></td>
+      <td><span class="tag tag-run">${p.mode}</span> <span class="tag tag-warn">${p.schedule}</span></td>
+      <td style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${p.last_status}</span> ` : 'Never'} ${p.last_run_at ? p.last_run_at.slice(0,16).replace('T',' ') : ''}</td>
+      <td class="row">
+        <button class="btn btn-sm btn-green" onclick="runSavedProfile('${p.id}')">▶ Run</button>
+        <button class="btn btn-sm" onclick='loadIntoEditor(${JSON.stringify(p)})'>Load</button>
+        <button class="btn btn-sm btn-red" onclick="deleteProfile('${p.id}')">✕</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function runSavedProfile(id) {
+  try {
+    const r = await api(`/api/profiles/${id}/run`, { method: 'POST' });
+    trackJob(r.job.job_id);
+    toast('Job started!');
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+function loadIntoEditor(p) {
+  document.getElementById('srcRemote').value = p.source_remote;
+  document.getElementById('srcPath').value = p.source_path;
+  document.getElementById('dstRemote').value = p.dest_remote;
+  document.getElementById('dstPath').value = p.dest_path;
+  document.getElementById('excludesInput').value = p.excludes || '';
+  document.getElementById('bwlimitInput').value = p.bwlimit || '';
+  document.getElementById('scheduleInput').value = p.schedule || 'manual';
+  document.getElementById('profileNameInput').value = p.name;
+  selectMode(p.mode);
+  renderPresetChips();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function deleteProfile(id) {
+  if (!confirm('Delete this saved backup job?')) return;
+  await api(`/api/profiles/${id}`, { method: 'DELETE' });
+  await loadProfiles();
+}
+
+async function loadHistory() {
+  const r = await api('/api/history');
+  const tb = document.getElementById('historyBody');
+  if (!r.history.length) {
+    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No sync runs yet.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = r.history.map(h => `
+    <tr>
+      <td style="font-size:12px;">${(h.started_at || '').slice(0,19).replace('T',' ')}</td>
+      <td><b>${h.profile_name}</b></td>
+      <td style="font-size:12px;"><code>${h.source_spec}</code> → <code>${h.dest_spec}</code></td>
+      <td><span class="tag ${h.status==='success'?'tag-ok':(h.status==='running'?'tag-run':'tag-err')}">${h.status}</span></td>
+      <td style="font-size:12px;">${h.summary || ''}</td>
+    </tr>
+  `).join('');
+}
+
+function switchBottomTab(tab) {
+  document.getElementById('tabProfiles').classList.toggle('active', tab === 'profiles');
+  document.getElementById('tabHistory').classList.toggle('active', tab === 'history');
+  document.getElementById('profilesPane').style.display = tab === 'profiles' ? 'block' : 'none';
+  document.getElementById('historyPane').style.display = tab === 'history' ? 'block' : 'none';
+  if (tab === 'history') loadHistory();
+}
+
+async function loadBootstrap() {
+  const b = await api('/api/bootstrap');
+  document.getElementById('rcloneVerPill').innerHTML = `Engine: <b>${b.rclone_version}</b>`;
+  state.remotes = b.remotes;
+  state.presets = b.local_presets;
+  populateSelects();
+}
+
+async function loadAll() {
+  await loadBootstrap();
+  await loadProfiles();
+  await loadHistory();
+}
+
+(async () => {
+  if (await checkAuth()) await loadAll();
+})();
+</script>
+</body>
+</html>

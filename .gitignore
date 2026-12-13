@@ -1,0 +1,13 @@
+.env
+data/
+dist/
+build_deb/
+rclone
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.db-shm
+*.db-wal
+*.deb
+.DS_Store
