@@ -18,6 +18,7 @@ cp "${SCRIPT_DIR}/app.py" "${WIN_DIR}/app.py"
 cp "${SCRIPT_DIR}/requirements.txt" "${WIN_DIR}/requirements.txt"
 cp "${SCRIPT_DIR}/templates/index.html" "${WIN_DIR}/templates/index.html"
 cp "${SCRIPT_DIR}/LICENSE" "${WIN_DIR}/LICENSE.txt"
+cp "${SCRIPT_DIR}/NOTICE" "${WIN_DIR}/NOTICE.txt"
 cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${WIN_DIR}/THIRD-PARTY-LICENSES.txt"
 
 curl -fsSL https://downloads.rclone.org/rclone-current-windows-amd64.zip -o "${WORK_DIR}/rclone-win.zip"
@@ -117,6 +118,7 @@ build_macos() {
   cp "${SCRIPT_DIR}/requirements.txt" "${APP_BUNDLE}/Contents/Resources/requirements.txt"
   cp "${SCRIPT_DIR}/templates/index.html" "${APP_BUNDLE}/Contents/Resources/templates/index.html"
   cp "${SCRIPT_DIR}/LICENSE" "${STAGE}/LICENSE.txt"
+  cp "${SCRIPT_DIR}/NOTICE" "${STAGE}/NOTICE.txt"
   cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${STAGE}/THIRD-PARTY-LICENSES.txt"
 
   curl -fsSL "${RCLONE_URL}" -o "${WORK_DIR}/rclone-osx-${ARCH}.zip"

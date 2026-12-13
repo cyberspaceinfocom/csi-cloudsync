@@ -1,13 +1,17 @@
-THIRD-PARTY SOFTWARE LICENSES AND NOTICES
-=========================================
+THIRD-PARTY SOFTWARE LICENSES AND FULL NOTICES
+==============================================
 
-CSI CloudSync bundles or depends on the following open-source software components.
-Each component remains subject to its respective license terms below.
+CSI CloudSync bundles or depends upon the following open-source components.
+All components below are licensed under permissive open-source licenses
+(MIT or BSD-3-Clause) compatible with free, open-source, and commercial
+redistribution.
 
--------------------------------------------------------------------------------
-1. rclone (https://rclone.org/)
-License: MIT License
-Copyright (C) 2012 by Nick Craig-Wood http://www.craig-wood.com/nick/
+===============================================================================
+1. rclone (Bundled Binary)
+   Website : https://rclone.org/
+   License : MIT License
+   Copyright (C) 2012 by Nick Craig-Wood http://www.craig-wood.com/nick/
+===============================================================================
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -27,19 +31,44 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
--------------------------------------------------------------------------------
-2. FastAPI (https://fastapi.tiangolo.com/)
-License: MIT License
-Copyright (c) 2018 Sebastián Ramírez
+===============================================================================
+2. FastAPI, Pydantic, AnyIO (MIT License)
+   - FastAPI   : Copyright (c) 2018 Sebastián Ramírez (https://fastapi.tiangolo.com/)
+   - Pydantic  : Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors
+   - AnyIO     : Copyright (c) 2018 Alex Grönholm
+   License     : MIT License (same terms as MIT License text above)
+===============================================================================
 
-3. Pydantic (https://docs.pydantic.dev/)
-License: MIT License
-Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.
+===============================================================================
+3. Uvicorn, Starlette, HTTPX, HTTPCore (BSD-3-Clause License)
+   - Uvicorn   : Copyright © 2017-present, Encode OSS Ltd. All rights reserved.
+   - Starlette : Copyright © 2018, Encode OSS Ltd. All rights reserved.
+   - HTTPX     : Copyright © 2019, Encode OSS Ltd. All rights reserved.
+   - HTTPCore  : Copyright © 2020, Encode OSS Ltd. All rights reserved.
+===============================================================================
 
-4. Uvicorn (https://www.uvicorn.org/)
-License: BSD-3-Clause License
-Copyright © 2017-present, Encode OSS Ltd.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
-5. HTTPX (https://www.python-httpx.org/)
-License: BSD-3-Clause License
-Copyright © 2019, Encode OSS Ltd.
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.

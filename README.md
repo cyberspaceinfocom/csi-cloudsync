@@ -44,6 +44,9 @@ docker compose up -d --build
 bash build-all.sh 1.2.1
 ```
 
-## License & Third-Party Notices
-- CSI CloudSync is licensed under the **MIT License** ([LICENSE](LICENSE)).
-- Bundled third-party components (`rclone`, FastAPI, Uvicorn, Pydantic, HTTPX) are licensed under permissive MIT/BSD licenses — see [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+## Open-Source License, Legal & Privacy
+- **Project License:** 100% Free & Open-Source under the **MIT License** ([LICENSE](LICENSE)) — free for personal, educational, non-profit, and commercial use, modification, and redistribution.
+- **Third-Party Licenses:** Full MIT & BSD-3-Clause notices for `rclone`, FastAPI, Starlette, Pydantic, Uvicorn, HTTPX, and AnyIO are included in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) and bundled inside every installer package.
+- **Attribution & Trademarks:** See [NOTICE](NOTICE). All cloud/OS product names (Microsoft OneDrive, Google Drive, Dropbox, Nextcloud, Amazon S3, Windows, macOS, Linux) belong to their respective trademark owners; CSI CloudSync is an independent project with no affiliation or endorsement.
+- **Privacy (Zero Telemetry):** See [PRIVACY.md](PRIVACY.md) — 100% local execution, zero tracking, credentials stay strictly on your own device.
+- **Security & Contributions:** See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

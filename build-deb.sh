@@ -25,6 +25,8 @@ cp "${SCRIPT_DIR}/app.py" "${BUILD_ROOT}/opt/${APP_NAME}/app.py"
 cp "${SCRIPT_DIR}/requirements.txt" "${BUILD_ROOT}/opt/${APP_NAME}/requirements.txt"
 cp "${SCRIPT_DIR}/templates/index.html" "${BUILD_ROOT}/opt/${APP_NAME}/templates/index.html"
 cp "${SCRIPT_DIR}/LICENSE" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/copyright"
+cp "${SCRIPT_DIR}/NOTICE" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/NOTICE"
+cp "${SCRIPT_DIR}/NOTICE" "${BUILD_ROOT}/opt/${APP_NAME}/NOTICE"
 cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/THIRD-PARTY-LICENSES.txt"
 cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${BUILD_ROOT}/opt/${APP_NAME}/THIRD-PARTY-LICENSES.txt"
 
