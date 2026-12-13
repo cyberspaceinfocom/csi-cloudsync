@@ -2,7 +2,9 @@
 data/
 dist/
 build_deb/
+build_multi/
 rclone
+rclone.exe
 __pycache__/
 *.pyc
 *.pyo

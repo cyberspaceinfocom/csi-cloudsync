@@ -1,0 +1,46 @@
+name: Build Native Standalone Installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download rclone.exe & build standalone EXE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+          Invoke-WebRequest -Uri "https://downloads.rclone.org/rclone-current-windows-amd64.zip" -OutFile "rclone.zip"
+          Expand-Archive -Path "rclone.zip" -DestinationPath "rclone_ext" -Force
+          Copy-Item "rclone_ext\rclone-*-windows-amd64\rclone.exe" "bin\rclone.exe"
+          python -m pip install --upgrade pip pyinstaller
+          pip install -r requirements.txt
+          @"
+          import threading, time, webbrowser, uvicorn
+          import app as cloudsync_app
+
+          def open_browser():
+              time.sleep(1.5)
+              webbrowser.open("http://127.0.0.1:8091")
+
+          if __name__ == "__main__":
+              threading.Thread(target=open_browser, daemon=True).start()
+              uvicorn.run(cloudsync_app.app, host="127.0.0.1", port=8091)
+          "@ | Set-Content launcher.py
+          pyinstaller --onefile --name "CSI-CloudSync-Windows-Standalone" --add-data "templates;templates" --add-binary "bin\rclone.exe;bin" launcher.py
+      - name: Upload standalone EXE to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/CSI-CloudSync-Windows-Standalone.exe

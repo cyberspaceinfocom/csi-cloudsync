@@ -617,11 +617,15 @@ function populateSelects() {
   renderPresetChips();
 }
 
+function isAbsLocalPath(p) {
+  return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
+}
+
 function onRemoteChange(side) {
   const rem = document.getElementById(side + 'Remote').value;
   const inp = document.getElementById(side + 'Path');
-  if (rem === 'local' && !inp.value.startsWith('/')) inp.value = state.defaultLocalPath || '/';
-  if (rem !== 'local' && inp.value.startsWith('/')) inp.value = '';
+  if (rem === 'local' && !isAbsLocalPath(inp.value)) inp.value = state.defaultLocalPath || '/';
+  if (rem !== 'local' && isAbsLocalPath(inp.value)) inp.value = '';
   renderPresetChips();
 }
 
@@ -729,8 +733,9 @@ async function browserNewFolder() {
   const name = prompt('New folder name:');
   if (!name || !name.trim()) return;
   const base = state.browserPath;
+  const sep = (state.browserRemote === 'local' && /^[A-Za-z]:/.test(base)) ? '\\' : '/';
   const full = state.browserRemote === 'local'
-    ? (base.replace(/\/+$/, '') + '/' + name.trim())
+    ? (base.replace(/[\\/]+$/, '') + sep + name.trim())
     : (base ? base.replace(/\/+$/, '') + '/' + name.trim() : name.trim());
   try {
     await api('/api/mkdir', { method: 'POST', body: JSON.stringify({ remote: state.browserRemote, path: full }) });

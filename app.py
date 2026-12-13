@@ -16,7 +16,9 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import string
 import subprocess
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager
@@ -29,17 +31,39 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
-DATA_DIR = Path(os.getenv("CLOUDSYNC_DATA_DIR", str(Path.home() / ".local/share/csi-cloudsync")))
+IS_WINDOWS = os.name == "nt"
+IS_MACOS = sys.platform == "darwin"
+APP_DIR = Path(__file__).resolve().parent
+
+
+def _default_data_dir() -> Path:
+    if IS_WINDOWS:
+        base = Path(os.getenv("LOCALAPPDATA") or str(Path.home()))
+        return base / "CSI-CloudSync"
+    if IS_MACOS:
+        return Path.home() / "Library" / "Application Support" / "CSI-CloudSync"
+    return Path.home() / ".local" / "share" / "csi-cloudsync"
+
+
+def _find_rclone_bin() -> str:
+    exe = "rclone.exe" if IS_WINDOWS else "rclone"
+    for cand in (
+        os.getenv("RCLONE_BIN"),
+        str(APP_DIR / "bin" / exe),
+        str(Path("/opt/csi-cloudsync/bin") / exe),
+        str(Path("/usr/local/bin") / exe),
+        shutil.which("rclone"),
+    ):
+        if cand and Path(cand).exists():
+            return str(cand)
+    return exe
+
+
+DATA_DIR = Path(os.getenv("CLOUDSYNC_DATA_DIR", str(_default_data_dir())))
 DB_PATH = DATA_DIR / "cloudsync.db"
-RCLONE_BIN = (
-    os.getenv("RCLONE_BIN")
-    or (str(Path("/opt/csi-cloudsync/bin/rclone")) if Path("/opt/csi-cloudsync/bin/rclone").exists() else None)
-    or (str(Path("/usr/local/bin/rclone")) if Path("/usr/local/bin/rclone").exists() else None)
-    or shutil.which("rclone")
-    or "rclone"
-)
+RCLONE_BIN = _find_rclone_bin()
 RCLONE_CONF = Path(os.getenv("RCLONE_CONFIG", str(Path.home() / ".config/rclone/rclone.conf")))
-TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+TEMPLATES_DIR = APP_DIR / "templates"
 
 AUTH_USER = os.getenv("CLOUDSYNC_USER", "admin").strip()
 AUTH_PASSWORD = os.getenv("CLOUDSYNC_PASSWORD", "").strip()
@@ -48,13 +72,29 @@ SESSION_SECRET = os.getenv("CLOUDSYNC_SECRET", "") or hashlib.sha256(
 ).hexdigest()
 SESSION_COOKIE = "csi_cloudsync_session"
 
+
+def _windows_drives() -> list[Path]:
+    drives: list[Path] = []
+    for letter in string.ascii_uppercase:
+        p = Path(f"{letter}:\\")
+        if p.exists():
+            drives.append(p)
+    return drives
+
+
 def _build_allowed_roots() -> list[Path]:
     custom = os.getenv("CLOUDSYNC_LOCAL_ROOTS", "").strip()
     if custom:
-        return [Path(p.strip()) for p in custom.split(":") if p.strip()]
-    candidates: list[Path] = [Path("/mnt"), Path("/media"), Path("/srv"), Path("/home"), Path.home()]
-    if Path("/host/home").exists():
-        candidates.insert(0, Path("/host/home"))
+        sep = ";" if IS_WINDOWS else ":"
+        return [Path(p.strip()) for p in custom.split(sep) if p.strip()]
+    if IS_WINDOWS:
+        candidates = [Path.home()] + _windows_drives()
+    elif IS_MACOS:
+        candidates = [Path.home(), Path("/Users"), Path("/Volumes")]
+    else:
+        candidates = [Path("/mnt"), Path("/media"), Path("/srv"), Path("/home"), Path.home()]
+        if Path("/host/home").exists():
+            candidates.insert(0, Path("/host/home"))
     seen: set[str] = set()
     roots: list[Path] = []
     for c in candidates:
@@ -62,11 +102,13 @@ def _build_allowed_roots() -> list[Path]:
         if s not in seen and c.exists():
             seen.add(s)
             roots.append(c)
-    return roots or [Path("/tmp")]
+    return roots or [Path.home()]
+
 
 ALLOWED_LOCAL_ROOTS = _build_allowed_roots()
 
 BLOCKED_PATH_PARTS = {".ssh", ".gnupg", ".docker", ".aws", ".kube"}
+
 
 def _discover_local_presets() -> list[dict[str, str]]:
     presets: list[dict[str, str]] = []
@@ -78,29 +120,40 @@ def _discover_local_presets() -> list[dict[str, str]]:
             seen.add(s)
             presets.append({"label": label, "path": s})
 
-    # Detect real user home directories on the machine
     home_base = Path("/host/home") if Path("/host/home").exists() else Path.home()
-    if home_base == Path("/root") and Path("/home").exists():
+    if not IS_WINDOWS and home_base == Path("/root") and Path("/home").exists():
         user_homes = sorted([d for d in Path("/home").iterdir() if d.is_dir() and not d.name.startswith(".")])
         if user_homes:
             home_base = user_homes[0]
 
-    for sub in ("Documents", "Downloads", "Desktop", "Pictures", "Backups", "backups"):
+    for sub in ("Documents", "Downloads", "Desktop", "Pictures", "OneDrive", "Backups", "backups"):
         add(sub, home_base / sub)
     add(f"Home ({home_base.name})", home_base)
 
-    # Auto-discover mounted drives under /mnt and /media
-    for mount_parent in (Path("/mnt"), Path("/media")):
-        if mount_parent.exists():
+    if IS_WINDOWS:
+        for drv in _windows_drives():
+            add(f"Drive {drv}", drv)
+    elif IS_MACOS:
+        vol = Path("/Volumes")
+        if vol.exists():
             try:
-                for child in sorted(mount_parent.iterdir()):
+                for child in sorted(vol.iterdir()):
                     if child.is_dir() and not child.name.startswith("."):
-                        add(f"Drive: {child.name}", child)
+                        add(f"Volume: {child.name}", child)
             except PermissionError:
                 pass
-            add(f"Mounts ({mount_parent})", mount_parent)
-    if Path("/srv").exists():
-        add("Server (/srv)", Path("/srv"))
+    else:
+        for mount_parent in (Path("/mnt"), Path("/media")):
+            if mount_parent.exists():
+                try:
+                    for child in sorted(mount_parent.iterdir()):
+                        if child.is_dir() and not child.name.startswith("."):
+                            add(f"Drive: {child.name}", child)
+                except PermissionError:
+                    pass
+                add(f"Mounts ({mount_parent})", mount_parent)
+        if Path("/srv").exists():
+            add("Server (/srv)", Path("/srv"))
     return presets[:12]
 
 VALID_REMOTE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$")
@@ -224,11 +277,17 @@ def _rclone_env() -> dict[str, str]:
 
 def _is_allowed_local(path_str: str) -> Path:
     raw = (path_str or "").strip()
-    if not raw.startswith("/"):
-        raise HTTPException(status_code=400, detail="Local path must start with '/'")
-    resolved = Path(raw).resolve()
+    p = Path(raw)
+    if not p.is_absolute():
+        raise HTTPException(status_code=400, detail="Local path must be an absolute path")
+    resolved = p.resolve()
     if any(part in BLOCKED_PATH_PARTS for part in resolved.parts):
         raise HTTPException(status_code=403, detail=f"Protected directory blocked: {raw}")
+    if IS_WINDOWS:
+        lower = str(resolved).lower()
+        if lower.startswith(("c:\\windows\\system32", "c:\\windows\\syswow64")):
+            raise HTTPException(status_code=403, detail=f"System directory blocked: {raw}")
+        return resolved
     for root in ALLOWED_LOCAL_ROOTS:
         try:
             r_root = root.resolve()
@@ -815,13 +874,14 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.1.0",
+        "version": "1.2.0",
+        "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
         "rclone_version": rclone_ver,
         "remotes": _list_rclone_remotes(),
         "local_presets": presets,
-        "default_local_path": presets[0]["path"] if presets else "/",
+        "default_local_path": presets[0]["path"] if presets else ("C:\\" if IS_WINDOWS else "/"),
         "allowed_local_roots": [str(p) for p in ALLOWED_LOCAL_ROOTS if p.exists()],
     }
 
@@ -1026,14 +1086,17 @@ async def browse_folders(req: BrowseRequest) -> dict[str, Any]:
             raise HTTPException(status_code=403, detail=f"Permission denied: {target}")
 
         parent = "/"
-        for root in ALLOWED_LOCAL_ROOTS:
-            try:
-                r_root = root.resolve()
-                if r_root in target.parents:
-                    parent = str(target.parent)
-                    break
-            except Exception:
-                continue
+        if IS_WINDOWS:
+            parent = str(target.parent) if target.parent != target else "/"
+        else:
+            for root in ALLOWED_LOCAL_ROOTS:
+                try:
+                    r_root = root.resolve()
+                    if r_root in target.parents:
+                        parent = str(target.parent)
+                        break
+                except Exception:
+                    continue
         return {"status": "ok", "remote": "local", "path": str(target), "parent": parent, "entries": entries[:300]}
 
     # Cloud / Remote browse via rclone lsjson
