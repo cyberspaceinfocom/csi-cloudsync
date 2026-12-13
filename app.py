@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import subprocess
 import time
@@ -51,26 +52,9 @@ def _build_allowed_roots() -> list[Path]:
     custom = os.getenv("CLOUDSYNC_LOCAL_ROOTS", "").strip()
     if custom:
         return [Path(p.strip()) for p in custom.split(":") if p.strip()]
-    candidates = [
-        Path("/mnt/480"),
-        Path("/mnt/2401"),
-        Path("/mnt/2402"),
-        Path("/mnt"),
-        Path("/media"),
-        Path("/srv"),
-        Path("/home/shreeram/backups"),
-        Path("/home/shreeram/Obsidian"),
-        Path("/home/shreeram/OneDrive"),
-        Path("/home/shreeram/Documents"),
-        Path("/home/shreeram/Downloads"),
-        Path("/home/shreeram/Desktop"),
-        Path.home() / "Documents",
-        Path.home() / "Downloads",
-        Path.home() / "Desktop",
-        Path.home() / "Backups",
-        Path.home() / "OneDrive",
-        Path.home(),
-    ]
+    candidates: list[Path] = [Path("/mnt"), Path("/media"), Path("/srv"), Path("/home"), Path.home()]
+    if Path("/host/home").exists():
+        candidates.insert(0, Path("/host/home"))
     seen: set[str] = set()
     roots: list[Path] = []
     for c in candidates:
@@ -84,20 +68,40 @@ ALLOWED_LOCAL_ROOTS = _build_allowed_roots()
 
 BLOCKED_PATH_PARTS = {".ssh", ".gnupg", ".docker", ".aws", ".kube"}
 
-QUICK_LOCAL_PRESETS = [
-    {"label": "UrBackup Storage (/mnt/480/urbackup)", "path": "/mnt/480/urbackup"},
-    {"label": "ERPNext & Server Backups (/home/shreeram/backups)", "path": "/home/shreeram/backups"},
-    {"label": "Stack Backups (/srv/csi-backups/stack)", "path": "/srv/csi-backups/stack"},
-    {"label": "Nextcloud Data (/mnt/480/nextcloud-data)", "path": "/mnt/480/nextcloud-data"},
-    {"label": "Obsidian Vault (/home/shreeram/Obsidian)", "path": "/home/shreeram/Obsidian"},
-    {"label": "Disk 2401 (/mnt/2401)", "path": "/mnt/2401"},
-    {"label": "Disk 2402 (/mnt/2402)", "path": "/mnt/2402"},
-    {"label": "Disk 480 (/mnt/480)", "path": "/mnt/480"},
-    {"label": "Home Documents", "path": str(Path.home() / "Documents")},
-    {"label": "Home Downloads", "path": str(Path.home() / "Downloads")},
-    {"label": "Mounted Drives (/mnt)", "path": "/mnt"},
-    {"label": "Removable Media (/media)", "path": "/media"},
-]
+def _discover_local_presets() -> list[dict[str, str]]:
+    presets: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(label: str, path: Path) -> None:
+        s = str(path)
+        if s not in seen and path.exists() and path.is_dir():
+            seen.add(s)
+            presets.append({"label": label, "path": s})
+
+    # Detect real user home directories on the machine
+    home_base = Path("/host/home") if Path("/host/home").exists() else Path.home()
+    if home_base == Path("/root") and Path("/home").exists():
+        user_homes = sorted([d for d in Path("/home").iterdir() if d.is_dir() and not d.name.startswith(".")])
+        if user_homes:
+            home_base = user_homes[0]
+
+    for sub in ("Documents", "Downloads", "Desktop", "Pictures", "Backups", "backups"):
+        add(sub, home_base / sub)
+    add(f"Home ({home_base.name})", home_base)
+
+    # Auto-discover mounted drives under /mnt and /media
+    for mount_parent in (Path("/mnt"), Path("/media")):
+        if mount_parent.exists():
+            try:
+                for child in sorted(mount_parent.iterdir()):
+                    if child.is_dir() and not child.name.startswith("."):
+                        add(f"Drive: {child.name}", child)
+            except PermissionError:
+                pass
+            add(f"Mounts ({mount_parent})", mount_parent)
+    if Path("/srv").exists():
+        add("Server (/srv)", Path("/srv"))
+    return presets[:12]
 
 VALID_REMOTE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$")
 
@@ -725,7 +729,7 @@ class RemoteCreateRequest(BaseModel):
 
 class BrowseRequest(BaseModel):
     remote: str = "local"
-    path: str = "/mnt/480"
+    path: str = "/"
     include_files: bool = False
 
 
@@ -776,9 +780,9 @@ async def index_page() -> HTMLResponse:
 @app.get("/api/auth/me")
 async def auth_me(request: Request) -> dict[str, Any]:
     if not AUTH_PASSWORD:
-        return {"authenticated": True, "username": AUTH_USER}
+        return {"authenticated": True, "auth_enabled": False, "username": None}
     ok = _verify_session_token(request.cookies.get(SESSION_COOKIE, ""))
-    return {"authenticated": ok, "username": AUTH_USER if ok else None}
+    return {"authenticated": ok, "auth_enabled": True, "username": AUTH_USER if ok else None}
 
 
 @app.post("/api/auth/login")
@@ -808,11 +812,16 @@ async def auth_logout(response: Response) -> dict[str, Any]:
 async def bootstrap() -> dict[str, Any]:
     rc, ver_out, _ = await _run_rclone_cmd(["version"], timeout=5)
     rclone_ver = ver_out.splitlines()[0] if rc == 0 and ver_out else "rclone"
+    presets = _discover_local_presets()
     return {
         "status": "ok",
+        "version": "1.1.0",
+        "hostname": socket.gethostname(),
+        "auth_enabled": bool(AUTH_PASSWORD),
         "rclone_version": rclone_ver,
         "remotes": _list_rclone_remotes(),
-        "local_presets": [p for p in QUICK_LOCAL_PRESETS if Path(p["path"]).exists()],
+        "local_presets": presets,
+        "default_local_path": presets[0]["path"] if presets else "/",
         "allowed_local_roots": [str(p) for p in ALLOWED_LOCAL_ROOTS if p.exists()],
     }
 

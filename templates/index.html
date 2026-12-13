@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSI CloudSync — Universal Backup &amp; Sync</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%232563eb'/><text x='50%25' y='56%25' text-anchor='middle' dominant-baseline='middle' fill='white' font-size='34' font-family='sans-serif'>⇄</text></svg>" />
   <style>
     :root {
       --bg: #0b1220;
@@ -204,7 +205,7 @@
       </div>
       <div style="margin-bottom:12px;">
         <label>Username</label>
-        <input id="loginUser" value="shreeram" autocomplete="username" />
+        <input id="loginUser" value="" placeholder="Enter username" autocomplete="username" />
       </div>
       <div style="margin-bottom:16px;">
         <label>Password</label>
@@ -228,7 +229,7 @@
       <span class="pill" id="rcloneVerPill">rclone: <b>loading...</b></span>
       <span class="pill">Accounts: <b id="accCount">0</b></span>
       <button class="btn btn-primary" onclick="openAccountModal()">+ Connect Account / Cloud / PC</button>
-      <button class="btn btn-sm" onclick="doLogout()">Logout</button>
+      <button class="btn btn-sm" id="logoutBtn" style="display:none;" onclick="doLogout()">Logout</button>
     </div>
   </div>
 
@@ -254,7 +255,7 @@
           <div>
             <label>Folder Path</label>
             <div class="row">
-              <input id="srcPath" value="/mnt/480/urbackup" placeholder="/mnt/480/urbackup or folder/path" />
+              <input id="srcPath" value="" placeholder="Click Browse to pick a local or cloud folder" />
               <button class="btn" onclick="openBrowser('src')">📁 Browse</button>
             </div>
           </div>
@@ -279,7 +280,7 @@
           <div>
             <label>Folder Path</label>
             <div class="row">
-              <input id="dstPath" value="/mnt/2402" placeholder="Leave blank for cloud root or choose folder" />
+              <input id="dstPath" value="" placeholder="Click Browse or connect OneDrive / Google Drive / Remote PC" />
               <button class="btn" onclick="openBrowser('dst')">📁 Browse</button>
             </div>
           </div>
@@ -492,8 +493,8 @@
           </div>
         </div>
         <div id="remWebdavFields" style="display:none; margin-bottom:10px;">
-          <label>WebDAV URL (Nextcloud example pre-filled)</label>
-          <input id="remUrl" value="https://cloud.cyberspaceinfocom.com/remote.php/dav/files/USERNAME/" />
+          <label>WebDAV URL (Nextcloud / ownCloud / WebDAV Server)</label>
+          <input id="remUrl" value="" placeholder="https://your-cloud.example.com/remote.php/dav/files/USERNAME/" />
         </div>
         <div id="remUserFields" class="row" style="margin-bottom:10px;">
           <div style="flex:1;"><label>Username</label><input id="remUser" /></div>
@@ -518,6 +519,9 @@
 
 <script>
 let state = {
+  hostname: 'This Computer',
+  defaultLocalPath: '/',
+  authEnabled: false,
   remotes: [],
   presets: [],
   mode: 'copy',
@@ -526,7 +530,7 @@ let state = {
   oauthTimer: null,
   browserSide: 'src',
   browserRemote: 'local',
-  browserPath: '/mnt/480',
+  browserPath: '/',
   browserParent: '/',
 };
 
@@ -554,6 +558,9 @@ async function api(url, opts = {}) {
 
 async function checkAuth() {
   const r = await fetch('/api/auth/me').then(x => x.json());
+  state.authEnabled = !!r.auth_enabled;
+  const logoutBtn = document.getElementById('logoutBtn');
+  if (logoutBtn) logoutBtn.style.display = state.authEnabled ? 'inline-flex' : 'none';
   if (!r.authenticated) {
     document.getElementById('loginScreen').classList.add('open');
     return false;
@@ -601,7 +608,7 @@ function populateSelects() {
   ['srcRemote', 'dstRemote'].forEach(id => {
     const sel = document.getElementById(id);
     const prev = sel.value || 'local';
-    sel.innerHTML = `<option value="local">💻 Local Server (shreeram-ka-server)</option>` +
+    sel.innerHTML = `<option value="local">💻 This Computer (${state.hostname})</option>` +
       state.remotes.map(r => `<option value="${r.name}">☁️ ${r.name} (${r.type}${r.info ? ' • ' + r.info : ''})</option>`).join('');
     if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
   });
@@ -613,7 +620,7 @@ function populateSelects() {
 function onRemoteChange(side) {
   const rem = document.getElementById(side + 'Remote').value;
   const inp = document.getElementById(side + 'Path');
-  if (rem === 'local' && !inp.value.startsWith('/')) inp.value = '/mnt/480';
+  if (rem === 'local' && !inp.value.startsWith('/')) inp.value = state.defaultLocalPath || '/';
   if (rem !== 'local' && inp.value.startsWith('/')) inp.value = '';
   renderPresetChips();
 }
@@ -683,7 +690,7 @@ async function deleteAccount(name) {
 async function openBrowser(side) {
   state.browserSide = side;
   state.browserRemote = document.getElementById(side + 'Remote').value;
-  state.browserPath = document.getElementById(side + 'Path').value || (state.browserRemote === 'local' ? '/mnt/480' : '');
+  state.browserPath = document.getElementById(side + 'Path').value || (state.browserRemote === 'local' ? (state.defaultLocalPath || '/') : '');
   document.getElementById('browserModal').classList.add('open');
   await loadBrowser(state.browserPath);
 }
@@ -1038,9 +1045,15 @@ function switchBottomTab(tab) {
 
 async function loadBootstrap() {
   const b = await api('/api/bootstrap');
+  state.hostname = b.hostname || 'This Computer';
+  state.defaultLocalPath = b.default_local_path || '/';
   document.getElementById('rcloneVerPill').innerHTML = `Engine: <b>${b.rclone_version}</b>`;
   state.remotes = b.remotes;
   state.presets = b.local_presets;
+  const srcInp = document.getElementById('srcPath');
+  if (document.getElementById('srcRemote').value === 'local' && !srcInp.value) {
+    srcInp.value = state.defaultLocalPath;
+  }
   populateSelects();
 }
 

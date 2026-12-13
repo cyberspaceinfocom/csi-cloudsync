@@ -1,5 +1,6 @@
 services:
   cloudsync:
+    build: .
     image: csi-cloudsync:latest
     container_name: csi-cloudsync
     restart: unless-stopped
@@ -8,28 +9,15 @@ services:
     env_file:
       - .env
     environment:
-      - TZ=Asia/Kolkata
+      - TZ=UTC
       - CLOUDSYNC_DATA_DIR=/app/data
       - RCLONE_CONFIG=/root/.config/rclone/rclone.conf
     volumes:
-      - /home/shreeram/csi_cloudsync/data:/app/data
-      - /home/shreeram/.config/rclone:/root/.config/rclone
-      - /mnt/480:/mnt/480
-      - /mnt/2401:/mnt/2401
-      - /mnt/2402:/mnt/2402
-      - /srv:/srv
-      - /home/shreeram/backups:/home/shreeram/backups
-      - /home/shreeram/Obsidian:/home/shreeram/Obsidian
-      - /home/shreeram/OneDrive:/home/shreeram/OneDrive
-      - /home/shreeram/Documents:/home/shreeram/Documents
-      - /home/shreeram/Downloads:/home/shreeram/Downloads
-      - /home/shreeram/Desktop:/home/shreeram/Desktop
+      - ./data:/app/data
+      - ${HOME}/.config/rclone:/root/.config/rclone
+      - ${HOME}:/host/home
+      - /mnt:/mnt
+      - /media:/media
     mem_reservation: 128m
     mem_limit: 1024m
-    memswap_limit: 2048m
     cpus: "1.5"
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="csi-cloudsync"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.1.0}"
 ARCH="amd64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_ROOT="${SCRIPT_DIR}/build_deb/${APP_NAME}_${VERSION}_${ARCH}"
@@ -131,22 +131,21 @@ echo "[csi-cloudsync] Installing Python dependencies..."
 /opt/csi-cloudsync/venv/bin/pip install --quiet --disable-pip-version-check -r /opt/csi-cloudsync/requirements.txt
 
 if [ ! -f /etc/csi-cloudsync/cloudsync.env ]; then
-  PW=$(python3 -c "import secrets; print(secrets.token_urlsafe(14))")
   SEC=$(python3 -c "import secrets; print(secrets.token_hex(24))")
   cat > /etc/csi-cloudsync/cloudsync.env << ENVEOF
+# Leave CLOUDSYNC_PASSWORD blank for direct FreeFileSync-style local access (no login screen).
+# If exposing on LAN/Internet (CLOUDSYNC_HOST=0.0.0.0), set a strong CLOUDSYNC_PASSWORD.
 CLOUDSYNC_USER=admin
-CLOUDSYNC_PASSWORD=${PW}
+CLOUDSYNC_PASSWORD=
 CLOUDSYNC_SECRET=${SEC}
-CLOUDSYNC_HOST=0.0.0.0
+CLOUDSYNC_HOST=127.0.0.1
 CLOUDSYNC_PORT=8091
 ENVEOF
   chmod 600 /etc/csi-cloudsync/cloudsync.env
   echo "============================================================"
-  echo " CSI CloudSync installed!"
-  echo " URL      : http://127.0.0.1:8091"
-  echo " Username : admin"
-  echo " Password : ${PW}"
-  echo " Saved in : /etc/csi-cloudsync/cloudsync.env"
+  echo " CSI CloudSync installed! (No app login required locally)"
+  echo " Open in browser: http://127.0.0.1:8091"
+  echo " Config file    : /etc/csi-cloudsync/cloudsync.env"
   echo "============================================================"
 fi
 
