@@ -1,5 +1,5 @@
 """
-CSI CloudSync — FreeFileSync-style Universal Web Backup & Sync Engine powered by rclone.
+CSI CloudSync — Dual-Pane Visual Universal Backup & Sync Engine powered by rclone.
 Supports Local Folders, OneDrive, Google Drive, Dropbox, Nextcloud/WebDAV, SFTP, FTP, SMB, and S3.
 """
 
@@ -874,7 +874,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -1138,7 +1138,7 @@ async def create_folder(req: MkdirRequest) -> dict[str, Any]:
     return {"status": "ok", "path": req.path}
 
 
-# ---------- FreeFileSync Compare & Run ----------
+# ---------- Dual-Pane Compare & Run ----------
 
 @app.post("/api/compare", dependencies=[Depends(require_auth)])
 async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="csi-cloudsync"
-VERSION="${1:-1.2.0}"
+VERSION="${1:-1.2.1}"
 ARCH="amd64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_ROOT="${SCRIPT_DIR}/build_deb/${APP_NAME}_${VERSION}_${ARCH}"
@@ -17,12 +17,16 @@ mkdir -p \
   "${BUILD_ROOT}/lib/systemd/system" \
   "${BUILD_ROOT}/usr/bin" \
   "${BUILD_ROOT}/usr/share/applications" \
+  "${BUILD_ROOT}/usr/share/doc/${APP_NAME}" \
   "${DIST_DIR}"
 
 echo "[1/5] Copying application files..."
 cp "${SCRIPT_DIR}/app.py" "${BUILD_ROOT}/opt/${APP_NAME}/app.py"
 cp "${SCRIPT_DIR}/requirements.txt" "${BUILD_ROOT}/opt/${APP_NAME}/requirements.txt"
 cp "${SCRIPT_DIR}/templates/index.html" "${BUILD_ROOT}/opt/${APP_NAME}/templates/index.html"
+cp "${SCRIPT_DIR}/LICENSE" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/copyright"
+cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/THIRD-PARTY-LICENSES.txt"
+cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${BUILD_ROOT}/opt/${APP_NAME}/THIRD-PARTY-LICENSES.txt"
 
 echo "[2/5] Bundling rclone binary..."
 if [ -x "${SCRIPT_DIR}/rclone" ]; then
@@ -73,7 +77,7 @@ chmod 755 "${BUILD_ROOT}/usr/bin/csi-cloudsync"
 cat > "${BUILD_ROOT}/usr/share/applications/csi-cloudsync.desktop" << 'EOF'
 [Desktop Entry]
 Name=CSI CloudSync
-Comment=FreeFileSync-style Universal Cloud & Network Backup Web UI (rclone)
+Comment=Dual-Pane Visual Cloud & Network Backup Web UI (rclone)
 Exec=/usr/bin/csi-cloudsync
 Icon=folder-sync
 Terminal=false
@@ -110,7 +114,7 @@ Installed-Size: ${INSTALLED_KB}
 Maintainer: Cyber Space Infocom <cyberspaceinfocom@gmail.com>
 Homepage: https://www.cyberspaceinfocom.com
 Depends: python3, python3-venv, curl, fuse3
-Description: CSI CloudSync — FreeFileSync-style Universal Backup & Sync Web UI
+Description: CSI CloudSync — Dual-Pane Visual Universal Backup & Sync Web UI
  Visual dual-pane web backup and synchronization app powered by rclone.
  Supports Local folders, Microsoft OneDrive, Google Drive, Dropbox,
  Nextcloud/WebDAV, SFTP/SSH, SMB/Windows Shares, FTP, and S3 across
@@ -133,7 +137,7 @@ echo "[csi-cloudsync] Installing Python dependencies..."
 if [ ! -f /etc/csi-cloudsync/cloudsync.env ]; then
   SEC=$(python3 -c "import secrets; print(secrets.token_hex(24))")
   cat > /etc/csi-cloudsync/cloudsync.env << ENVEOF
-# Leave CLOUDSYNC_PASSWORD blank for direct FreeFileSync-style local access (no login screen).
+# Leave CLOUDSYNC_PASSWORD blank for direct local desktop access (no login screen).
 # If exposing on LAN/Internet (CLOUDSYNC_HOST=0.0.0.0), set a strong CLOUDSYNC_PASSWORD.
 CLOUDSYNC_USER=admin
 CLOUDSYNC_PASSWORD=

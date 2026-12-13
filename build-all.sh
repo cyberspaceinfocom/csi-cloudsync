@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.2.0}"
+VERSION="${1:-1.2.1}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${SCRIPT_DIR}/dist"
 WORK_DIR="${SCRIPT_DIR}/build_multi"
@@ -17,6 +17,8 @@ mkdir -p "${WIN_DIR}/templates" "${WIN_DIR}/bin"
 cp "${SCRIPT_DIR}/app.py" "${WIN_DIR}/app.py"
 cp "${SCRIPT_DIR}/requirements.txt" "${WIN_DIR}/requirements.txt"
 cp "${SCRIPT_DIR}/templates/index.html" "${WIN_DIR}/templates/index.html"
+cp "${SCRIPT_DIR}/LICENSE" "${WIN_DIR}/LICENSE.txt"
+cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${WIN_DIR}/THIRD-PARTY-LICENSES.txt"
 
 curl -fsSL https://downloads.rclone.org/rclone-current-windows-amd64.zip -o "${WORK_DIR}/rclone-win.zip"
 unzip -oq "${WORK_DIR}/rclone-win.zip" -d "${WORK_DIR}/rclone-win"
@@ -114,6 +116,8 @@ build_macos() {
   cp "${SCRIPT_DIR}/app.py" "${APP_BUNDLE}/Contents/Resources/app.py"
   cp "${SCRIPT_DIR}/requirements.txt" "${APP_BUNDLE}/Contents/Resources/requirements.txt"
   cp "${SCRIPT_DIR}/templates/index.html" "${APP_BUNDLE}/Contents/Resources/templates/index.html"
+  cp "${SCRIPT_DIR}/LICENSE" "${STAGE}/LICENSE.txt"
+  cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${STAGE}/THIRD-PARTY-LICENSES.txt"
 
   curl -fsSL "${RCLONE_URL}" -o "${WORK_DIR}/rclone-osx-${ARCH}.zip"
   unzip -oq "${WORK_DIR}/rclone-osx-${ARCH}.zip" -d "${WORK_DIR}/rclone-osx-${ARCH}"
