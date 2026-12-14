@@ -1573,7 +1573,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.7.0",
+        "version": "1.7.1",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -2208,7 +2208,7 @@ async def list_profiles() -> dict[str, Any]:
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.7.0", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": "1.7.1", "profiles": rows}
 
 
 @app.post("/api/profiles/import", dependencies=[Depends(require_auth)])

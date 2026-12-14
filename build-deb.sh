@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="csi-cloudsync"
-VERSION="${1:-1.7.0}"
+VERSION="${1:-1.7.1}"
 ARCH="amd64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_ROOT="${SCRIPT_DIR}/build_deb/${APP_NAME}_${VERSION}_${ARCH}"
@@ -172,6 +172,7 @@ EOF
 chmod 755 "${BUILD_ROOT}/DEBIAN/prerm"
 
 echo "[5/5] Building Debian package..."
+chmod 755 "${BUILD_ROOT}/DEBIAN"
 dpkg-deb --root-owner-group --build "${BUILD_ROOT}" "${OUT_DEB}"
 rm -rf "${SCRIPT_DIR}/build_deb"
 ls -lh "${OUT_DEB}"

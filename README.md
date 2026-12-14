@@ -34,16 +34,16 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 Download the installer for your OS from **[GitHub Releases](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)**:
 
 ### 1. Windows 10 / 11 (64-bit)
-- Download **`csi-cloudsync_1.7.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
+- Download **`csi-cloudsync_1.7.1_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
 
 ### 2. macOS (Apple Silicon M1–M4 & Intel)
-- Download **`csi-cloudsync_1.7.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.7.0_macos_amd64.zip`** (Intel).
+- Download **`csi-cloudsync_1.7.1_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.7.1_macos_amd64.zip`** (Intel).
 - Extract and open **`CSI CloudSync.app`** (right-click → Open on first run). Run `Install-AutoStart.command` to auto-start on login.
 
 ### 3. Linux — Ubuntu / Debian / Linux Mint (`.deb`)
 ```bash
-wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.7.0/csi-cloudsync_1.7.0_amd64.deb
-sudo apt install ./csi-cloudsync_1.7.0_amd64.deb
+wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.7.1/csi-cloudsync_1.7.1_amd64.deb
+sudo apt install ./csi-cloudsync_1.7.1_amd64.deb
 ```
 
 ### 4. Docker Compose
@@ -56,7 +56,7 @@ docker compose up -d --build
 
 ## Build All Platform Packages From Source
 ```bash
-bash build-all.sh 1.7.0
+bash build-all.sh 1.7.1
 ```
 
 ## Open-Source License, Legal & Privacy

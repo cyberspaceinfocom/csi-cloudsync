@@ -20,7 +20,31 @@
       --amber: #f59e0b;
       --red: #ef4444;
       --purple: #8b5cf6;
+      --topbar-bg: rgba(17, 27, 46, 0.88);
+      --log-bg: #070d18;
+      --code-bg: rgba(148, 163, 184, 0.14);
     }
+    [data-theme="light"] {
+      --bg: #f1f5f9;
+      --panel: #ffffff;
+      --panel-2: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --topbar-bg: rgba(255, 255, 255, 0.92);
+      --log-bg: #0f172a;
+      --code-bg: rgba(15, 23, 42, 0.08);
+    }
+    [data-theme="light"] .badge-src { background: rgba(37,99,235,.12); color: #1d4ed8; }
+    [data-theme="light"] .badge-dst { background: rgba(5,150,105,.12); color: #047857; }
+    [data-theme="light"] .tag-ok { background: rgba(5,150,105,.14); color: #047857; }
+    [data-theme="light"] .tag-err { background: rgba(220,38,38,.12); color: #b91c1c; }
+    [data-theme="light"] .tag-run { background: rgba(37,99,235,.12); color: #1d4ed8; }
+    [data-theme="light"] .tag-warn { background: rgba(217,119,6,.14); color: #b45309; }
+    [data-theme="light"] .tag-purple { background: rgba(124,58,237,.14); color: #6d28d9; }
+    [data-theme="light"] .acc-type { color: #1d4ed8; }
+    [data-theme="light"] details summary { color: #1d4ed8 !important; }
+    [data-theme="light"] #anRate, [data-theme="light"] #progPct { color: #047857 !important; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -29,9 +53,18 @@
       color: var(--text);
       line-height: 1.45;
     }
+    .brand h1, .card-title, .mode-opt b, .acc-card { color: var(--text); }
+    code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--code-bg);
+      font-size: 0.92em;
+    }
     .topbar {
+      position: sticky; top: 0; z-index: 30;
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       display: flex; align-items: center; justify-content: space-between;
-      gap: 12px; padding: 14px 22px; background: var(--panel);
+      gap: 12px; padding: 13px 22px; background: var(--topbar-bg);
       border-bottom: 1px solid var(--border); flex-wrap: wrap;
     }
     .brand { display: flex; align-items: center; gap: 10px; }
@@ -55,8 +88,10 @@
       display: inline-flex; align-items: center; gap: 6px; transition: .15s;
       white-space: nowrap; flex-shrink: 0;
     }
-    .btn:hover { filter: brightness(1.12); }
+    .btn:hover { filter: brightness(1.1); }
+    .btn:not(:disabled):active { transform: translateY(1px); }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-icon { padding: 8px 10px; }
     .btn-primary { background: var(--blue); border-color: var(--blue-d); color: #fff; }
     .btn-green { background: var(--green); border-color: var(--green-d); color: #04130d; }
     .btn-amber { background: var(--amber); border-color: #d97706; color: #1a1102; }
@@ -93,8 +128,9 @@
     .swap-btn {
       width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--border);
       background: var(--panel-2); color: var(--text); font-size: 18px; cursor: pointer;
+      transition: transform .22s ease, background .15s ease, color .15s ease;
     }
-    .swap-btn:hover { background: var(--blue); color: #fff; }
+    .swap-btn:hover { background: var(--blue); color: #fff; transform: rotate(180deg); }
     label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
     input, select, textarea {
       width: 100%; background: var(--bg); color: var(--text);
@@ -132,8 +168,24 @@
       display: flex; align-items: center; justify-content: space-between;
       gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
     }
-    .extra-opts { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-top: 10px; }
-    @media (max-width: 720px) { .extra-opts { grid-template-columns: 1fr; } }
+    .extra-opts { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-top: 10px; align-items: end; }
+    .grid-snaps-top { grid-template-columns: 2fr 2fr 1.1fr 1.2fr; }
+    .grid-snaps-mid { grid-template-columns: 2fr 1fr 1fr; }
+    .grid-mount { grid-template-columns: 1.1fr 1fr 2fr auto; }
+    .grid-dedupe { grid-template-columns: 1.1fr 1.4fr 1.2fr auto; }
+    .grid-ub { grid-template-columns: 1.6fr 1fr 1fr 2fr; }
+    .grid-adv-1 { grid-template-columns: 2fr 1fr 1fr 1fr; }
+    .grid-adv-2 { grid-template-columns: 1fr 1fr 2fr 2fr; }
+    @media (max-width: 980px) {
+      .grid-snaps-top, .grid-mount, .grid-dedupe, .grid-ub, .grid-adv-1, .grid-adv-2 {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+    @media (max-width: 720px) {
+      .extra-opts, .grid-snaps-top, .grid-snaps-mid, .grid-mount, .grid-dedupe, .grid-ub, .grid-adv-1, .grid-adv-2 {
+        grid-template-columns: 1fr;
+      }
+    }
     .progress-bar-bg {
       height: 14px; background: var(--bg); border-radius: 999px; overflow: hidden;
       border: 1px solid var(--border); margin: 8px 0;
@@ -177,7 +229,7 @@
       padding: 6px 9px; margin-top: 6px; font-size: 12px;
     }
     .log-box {
-      background: #070d18; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
       padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; color: #cbd5e1;
     }
@@ -202,16 +254,27 @@
     .tab {
       padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
       background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+      transition: background .15s ease, color .15s ease, border-color .15s ease;
     }
+    .tab:hover:not(.active) { border-color: var(--blue); color: var(--text); }
     .tab.active { background: var(--blue); border-color: var(--blue-d); color: #fff; }
+    .modal-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+    .modal-tabs .tab { padding: 7px 11px; font-size: 12.5px; }
+    @keyframes modalIn {
+      from { opacity: 0.92; transform: translateY(5px) scale(0.99); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
     .modal-bg {
-      position: fixed; inset: 0; background: rgba(4,9,20,.78);
+      position: fixed; inset: 0; background: rgba(4,9,20,.72);
+      backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
       display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50;
     }
     .modal-bg.open { display: flex; }
     .modal {
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
       width: 100%; max-width: 680px; max-height: 88vh; overflow: auto; padding: 20px;
+      box-shadow: 0 24px 60px rgba(0,0,0,.45);
+      animation: modalIn .18s ease-out;
     }
     .folder-list {
       max-height: 320px; overflow: auto; border: 1px solid var(--border);
@@ -232,11 +295,20 @@
       width: 100%; max-width: 390px; background: var(--panel);
       border: 1px solid var(--border); border-radius: 16px; padding: 26px;
     }
-    .toast {
-      position: fixed; bottom: 18px; right: 18px; background: var(--panel-2);
-      border: 1px solid var(--blue); color: var(--text); padding: 10px 16px;
-      border-radius: 10px; font-size: 13px; z-index: 200; display: none; max-width: 420px;
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
     }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; background: var(--panel);
+      border: 1px solid var(--blue); border-left: 4px solid var(--blue);
+      color: var(--text); padding: 11px 16px; box-shadow: 0 12px 30px rgba(0,0,0,.35);
+      border-radius: 10px; font-size: 13px; font-weight: 500; z-index: 200;
+      display: none; max-width: 440px; animation: toastIn .18s ease-out;
+    }
+    .toast.toast-ok { border-color: var(--green); }
+    .toast.toast-err { border-color: var(--red); }
+    .toast.toast-warn { border-color: var(--amber); }
   </style>
 </head>
 <body>
@@ -268,13 +340,14 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.7.0</span></h1>
-        <small>All-in-One Open-Source Backup Suite • Multi-Batch Sync • Dedup Snapshots • Cloud Mount • Encrypted Vaults • Live OS Images</small>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.7.1</span></h1>
+        <small>Universal Dual-Pane Backup • Dedup Snapshots • Cloud Mount • 70+ Clouds</small>
       </div>
     </div>
     <div class="top-actions">
       <span class="pill" id="rcloneVerPill">Engine: <b>loading...</b></span>
       <span class="pill">Accounts: <b id="accCount">0</b></span>
+      <button class="btn btn-sm" id="themeToggleBtn" title="Switch Light / Dark Theme" onclick="toggleTheme()">☀️ Light</button>
       <button class="btn btn-sm" onclick="openAlertsModal()">🔔 Alerts</button>
       <button class="btn btn-primary" onclick="openAccountModal()">+ Connect Account / Cloud / PC</button>
       <button class="btn btn-sm" id="logoutBtn" style="display:none;" onclick="doLogout()">Logout</button>
@@ -401,7 +474,7 @@
         <summary style="cursor:pointer; font-size:12px; font-weight:600; color:#93c5fd;">
           ⚙️ Advanced Filters, Retention Policy, Parallel Transfers (1–16) &amp; Pre/Post Hooks
         </summary>
-        <div class="extra-opts" style="grid-template-columns: 2fr 1fr 1fr 1fr; margin-top:10px;">
+        <div class="extra-opts grid-adv-1">
           <div>
             <label>Include Only Patterns (optional)</label>
             <input id="includesInput" placeholder="e.g. *.pdf, *.docx, *.xlsx" />
@@ -419,7 +492,7 @@
             <input id="maxAgeInput" placeholder="e.g. 30d or 24h" />
           </div>
         </div>
-        <div class="extra-opts" style="grid-template-columns: 1fr 1fr 2fr 2fr; margin-top:10px;">
+        <div class="extra-opts grid-adv-2">
           <div>
             <label>Parallel Transfers (1–16)</label>
             <input id="transfersInput" type="number" min="1" max="16" value="4" />
@@ -536,7 +609,8 @@
           <div class="tab active" id="tabProfiles" onclick="switchBottomTab('profiles')">📋 Saved Backup Jobs</div>
           <div class="tab" id="tabHistory" onclick="switchBottomTab('history')">🕒 Run History</div>
         </div>
-        <div class="row">
+        <div class="row" style="flex-wrap:wrap;">
+          <input id="jobsFilterInput" style="width:190px; padding:6px 10px;" placeholder="🔍 Filter jobs / history..." oninput="filterBottomTables()" />
           <button class="btn btn-sm" onclick="exportProfiles()">⬇ Export Jobs JSON</button>
           <button class="btn btn-sm" onclick="document.getElementById('importFileInp').click()">⬆ Import JSON</button>
           <input type="file" id="importFileInp" accept=".json" style="display:none;" onchange="importProfilesFile(this)" />
@@ -572,25 +646,31 @@
           <span>🗄️ Deduplicated &amp; Compressed Point-in-Time Snapshots</span>
           <span style="font-size:12px; color:var(--muted);">Content-addressed 1 MiB SHA-256 / HMAC dedup • Zlib compression • Optional AES-256-GCM Encryption • GFS Retention</span>
         </div>
-        <div class="extra-opts" style="grid-template-columns: 2fr 2fr 1fr 1fr;">
+        <div class="extra-opts grid-snaps-top">
           <div>
             <label>Local Source Folder to Snapshot</label>
-            <input id="snapSrcPath" placeholder="/path/to/documents" />
+            <div class="row">
+              <input id="snapSrcPath" placeholder="/path/to/documents" />
+              <button class="btn btn-icon" title="Browse Source Folder" onclick="openBrowserForInput('snapSrcPath', 'local')">📁</button>
+            </div>
           </div>
           <div>
             <label>Snapshot Repository Folder (Local)</label>
-            <input id="snapRepoPath" placeholder="/path/to/csi_snapshots_repo" />
+            <div class="row">
+              <input id="snapRepoPath" placeholder="/path/to/csi_snapshots_repo" onchange="localStorage.setItem('csi_snap_repo', this.value.trim())" />
+              <button class="btn btn-icon" title="Browse Repository Folder" onclick="openBrowserForInput('snapRepoPath', 'local')">📁</button>
+            </div>
           </div>
           <div>
             <label>Snapshot Label</label>
             <input id="snapLabel" value="Daily Snapshot" />
           </div>
           <div>
-            <label>🔐 Encryption Password (optional, AES-256-GCM)</label>
+            <label>🔐 Password (AES-256-GCM, optional)</label>
             <input id="snapPassword" type="password" placeholder="Blank = unencrypted" />
           </div>
         </div>
-        <div class="extra-opts" style="grid-template-columns: 2fr 1fr 1fr; margin-top:10px;">
+        <div class="extra-opts grid-snaps-mid">
           <div>
             <label>Exclude Patterns (comma separated, optional)</label>
             <input id="snapExcludes" placeholder="e.g. *.tmp, node_modules, .git" />
@@ -662,10 +742,10 @@
 
       <div class="card">
         <div class="card-title">
-          <span>💿 Mount Cloud Storage as a Local Drive (<code>rclone mount</code>)</span>
+          <span>💿 Mount Cloud Storage as a Local Drive &nbsp;<code>rclone mount</code></span>
           <span style="font-size:12px; color:var(--muted);">Access OneDrive, Google Drive, S3, SFTP, or Encrypted Vault directly in your File Manager</span>
         </div>
-        <div class="extra-opts" style="grid-template-columns: 1fr 1fr 2fr auto;">
+        <div class="extra-opts grid-mount">
           <div>
             <label>Cloud / Remote Account</label>
             <select id="mntRemote"></select>
@@ -676,7 +756,10 @@
           </div>
           <div>
             <label>Local Mount Folder</label>
-            <input id="mntLocalPath" placeholder="/home/user/CloudDrive or /mnt/onedrive" />
+            <div class="row">
+              <input id="mntLocalPath" placeholder="/home/user/CloudDrive or /mnt/onedrive" />
+              <button class="btn btn-icon" title="Browse Local Mount Folder" onclick="openBrowserForInput('mntLocalPath', 'local')">📁</button>
+            </div>
           </div>
           <div style="display:flex; align-items:flex-end; gap:8px;">
             <label class="chk-row" style="height:38px;"><input type="checkbox" id="mntReadOnly" /> Read-Only</label>
@@ -693,17 +776,20 @@
 
       <div class="card">
         <div class="card-title">
-          <span>🔁 Cloud Duplicate File Cleaner (<code>rclone dedupe</code>)</span>
+          <span>🔁 Cloud Duplicate File Cleaner &nbsp;<code>rclone dedupe</code></span>
           <span style="font-size:12px; color:var(--muted);">Find &amp; resolve duplicate filenames on Google Drive, OneDrive, or any folder</span>
         </div>
-        <div class="extra-opts" style="grid-template-columns: 1fr 1fr 1fr auto;">
+        <div class="extra-opts grid-dedupe">
           <div>
             <label>Account / Location</label>
             <select id="dedupeRemote"></select>
           </div>
           <div>
             <label>Folder Path</label>
-            <input id="dedupePath" placeholder="Blank = root" />
+            <div class="row">
+              <input id="dedupePath" placeholder="Blank = root" />
+              <button class="btn btn-icon" title="Browse Folder" onclick="openBrowserForInput('dedupePath', 'dedupeRemote')">📁</button>
+            </div>
           </div>
           <div>
             <label>Resolution Mode</label>
@@ -738,11 +824,17 @@
         <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">
           Connects via HTTP API to your local or remote <b>UrBackup Server</b> (separate AGPLv3 service) for live Windows/Linux OS disk image backups, then lets you sync those OS images to OneDrive, Google Drive, S3, or NAS with 1 click.
         </p>
-        <div class="extra-opts" style="grid-template-columns: 2fr 1fr 1fr 2fr;">
+        <div class="extra-opts grid-ub">
           <div><label>UrBackup Server URL</label><input id="ubUrl" value="http://127.0.0.1:55414" /></div>
           <div><label>Admin User (optional)</label><input id="ubUser" placeholder="Blank if no password" /></div>
           <div><label>Password (optional)</label><input id="ubPass" type="password" placeholder="Optional" /></div>
-          <div><label>OS Image Backup Folder (for Cloud Sync)</label><input id="ubDir" placeholder="/mnt/.../urbackup" /></div>
+          <div>
+            <label>OS Image Backup Folder (for Cloud Sync)</label>
+            <div class="row">
+              <input id="ubDir" placeholder="/mnt/.../urbackup" />
+              <button class="btn btn-icon" title="Browse Backup Folder" onclick="openBrowserForInput('ubDir', 'local')">📁</button>
+            </div>
+          </div>
         </div>
         <div class="row" style="margin-top:10px; justify-content:space-between; flex-wrap:wrap;">
           <div class="row">
@@ -816,10 +908,10 @@
         <span>🔌 Connect Any Cloud Account, Remote PC, NAS or Vault (70+ Providers)</span>
         <button class="btn btn-sm" onclick="closeModal('accountModal')">✕</button>
       </div>
-      <div class="tabs">
-        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ 1-Click OAuth Clouds (19)</div>
-        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ PC / NAS / S3 / Keys (22)</div>
-        <div class="tab" id="mTabCrypt" onclick="switchModalTab('crypt')">🔐 Encrypted Vault</div>
+      <div class="modal-tabs">
+        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ OAuth Clouds (19)</div>
+        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ PC / NAS / S3 (22)</div>
+        <div class="tab" id="mTabCrypt" onclick="switchModalTab('crypt')">🔐 Crypt Vault</div>
         <div class="tab" id="mTabAll" onclick="switchModalTab('all')">🌐 All 70+ Clouds</div>
       </div>
 
@@ -1115,12 +1207,45 @@ function fmtEta(sec) {
   return `${r}s`;
 }
 
-function toast(msg) {
+function toast(msg, kind = '') {
   const t = document.getElementById('toast');
-  t.textContent = msg;
+  const m = String(msg || '');
+  let cls = kind;
+  if (!cls) {
+    if (/^(✓|✅|🔐|💿)/.test(m)) cls = 'toast-ok';
+    else if (/^(✗|❌|Error|Mount error|Restore error|Import error)/i.test(m)) cls = 'toast-err';
+    else if (/^(⚠|🧹)/.test(m)) cls = 'toast-warn';
+  }
+  t.className = 'toast' + (cls ? ' ' + cls : '');
+  t.textContent = m;
   t.style.display = 'block';
   clearTimeout(window._toastT);
-  window._toastT = setTimeout(() => t.style.display = 'none', 4000);
+  window._toastT = setTimeout(() => t.style.display = 'none', 4200);
+}
+
+function applyTheme(theme) {
+  const isLight = theme === 'light';
+  document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+  const btn = document.getElementById('themeToggleBtn');
+  if (btn) btn.textContent = isLight ? '🌙 Dark' : '☀️ Light';
+  try { localStorage.setItem('csi_theme', isLight ? 'light' : 'dark'); } catch (_) {}
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+  applyTheme(cur === 'light' ? 'dark' : 'light');
+}
+
+function filterBottomTables() {
+  const q = (document.getElementById('jobsFilterInput').value || '').trim().toLowerCase();
+  ['profilesBody', 'historyBody'].forEach(id => {
+    const tb = document.getElementById(id);
+    if (!tb) return;
+    [...tb.querySelectorAll('tr')].forEach(tr => {
+      if (tr.querySelector('td[colspan]')) return;
+      tr.style.display = (!q || tr.textContent.toLowerCase().includes(q)) ? '' : 'none';
+    });
+  });
 }
 
 async function api(url, opts = {}) {
@@ -1323,9 +1448,19 @@ async function deleteAccount(name) {
 
 // ---------- Folder & File Browser ----------
 async function openBrowser(side) {
-  state.browserSide = side;
+  state.browserTargetInput = side + 'Path';
   state.browserRemote = document.getElementById(side + 'Remote').value;
-  state.browserPath = document.getElementById(side + 'Path').value || (state.browserRemote === 'local' ? (state.defaultLocalPath || '/') : '');
+  state.browserPath = document.getElementById(state.browserTargetInput).value || (state.browserRemote === 'local' ? (state.defaultLocalPath || '/') : '');
+  document.getElementById('browserModal').classList.add('open');
+  await loadBrowser(state.browserPath);
+}
+
+async function openBrowserForInput(inputId, remoteOrSelectId) {
+  state.browserTargetInput = inputId;
+  const sel = document.getElementById(remoteOrSelectId);
+  state.browserRemote = sel ? sel.value : (remoteOrSelectId || 'local');
+  const curVal = (document.getElementById(inputId).value || '').trim();
+  state.browserPath = curVal || (state.browserRemote === 'local' ? (state.defaultLocalPath || '/') : '');
   document.getElementById('browserModal').classList.add('open');
   await loadBrowser(state.browserPath);
 }
@@ -1385,7 +1520,14 @@ async function browserNewFolder() {
 }
 
 function confirmBrowserSelection() {
-  document.getElementById(state.browserSide + 'Path').value = state.browserPath;
+  const targetId = state.browserTargetInput || (state.browserSide + 'Path');
+  const el = document.getElementById(targetId);
+  if (el) {
+    el.value = state.browserPath;
+    if (targetId === 'snapRepoPath') {
+      try { localStorage.setItem('csi_snap_repo', state.browserPath); } catch (_) {}
+    }
+  }
   closeModal('browserModal');
 }
 
@@ -2210,10 +2352,13 @@ function switchMainTab(tab) {
   document.getElementById('snapshotsWorkspace').style.display = tab === 'snaps' ? 'block' : 'none';
   document.getElementById('toolsWorkspace').style.display = tab === 'tools' ? 'block' : 'none';
   document.getElementById('osWorkspace').style.display = tab === 'os' ? 'block' : 'none';
+  try { localStorage.setItem('csi_active_tab', tab); } catch (_) {}
   if (tab === 'os') loadUrBackupConfigAndStatus();
   if (tab === 'tools') loadAnalyticsAndMounts();
   if (tab === 'snaps') {
     if (!document.getElementById('snapSrcPath').value) document.getElementById('snapSrcPath').value = state.defaultLocalPath || '';
+    const savedRepo = localStorage.getItem('csi_snap_repo');
+    if (savedRepo && !document.getElementById('snapRepoPath').value) document.getElementById('snapRepoPath').value = savedRepo;
   }
 }
 
@@ -2569,8 +2714,29 @@ async function loadAll() {
   await checkRunningJobOnLoad();
 }
 
+// Global UX: ESC key & backdrop click close modals cleanly
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-bg.open').forEach(m => closeModal(m.id));
+  }
+});
+document.querySelectorAll('.modal-bg').forEach(bg => {
+  bg.addEventListener('click', (e) => {
+    if (e.target === bg) closeModal(bg.id);
+  });
+});
+
 (async () => {
-  if (await checkAuth()) await loadAll();
+  try { applyTheme(localStorage.getItem('csi_theme') || 'dark'); } catch (_) {}
+  if (await checkAuth()) {
+    await loadAll();
+    try {
+      const lastTab = localStorage.getItem('csi_active_tab');
+      if (lastTab && ['sync', 'snaps', 'tools', 'os'].includes(lastTab) && lastTab !== 'sync') {
+        switchMainTab(lastTab);
+      }
+    } catch (_) {}
+  }
 })();
 </script>
 </body>
