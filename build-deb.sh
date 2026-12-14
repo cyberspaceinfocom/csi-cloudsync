@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="csi-cloudsync"
-VERSION="${1:-1.8.0}"
+VERSION="${1:-1.9.0}"
 ARCH="amd64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_ROOT="${SCRIPT_DIR}/build_deb/${APP_NAME}_${VERSION}_${ARCH}"
@@ -62,6 +62,24 @@ chmod 755 "${BUILD_ROOT}/opt/${APP_NAME}/run.sh"
 
 cat > "${BUILD_ROOT}/usr/bin/csi-cloudsync" << 'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
+
+# Headless CLI batch runner when invoked with flags or a .csisync / .json file
+if [ "$#" -gt 0 ]; then
+  if [ -r /etc/csi-cloudsync/cloudsync.env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source /etc/csi-cloudsync/cloudsync.env
+    set +a
+  fi
+  export RCLONE_BIN="${RCLONE_BIN:-/opt/csi-cloudsync/bin/rclone}"
+  if [ -w /var/lib/csi-cloudsync ]; then
+    export CLOUDSYNC_DATA_DIR="${CLOUDSYNC_DATA_DIR:-/var/lib/csi-cloudsync}"
+    export RCLONE_CONFIG="${RCLONE_CONFIG:-/var/lib/csi-cloudsync/rclone.conf}"
+  fi
+  exec /opt/csi-cloudsync/venv/bin/python3 /opt/csi-cloudsync/app.py "$@"
+fi
+
 PORT=8091
 if [ -r /etc/csi-cloudsync/cloudsync.env ]; then
   PORT=$(awk -F= '/^CLOUDSYNC_PORT=/{print $2; exit}' /etc/csi-cloudsync/cloudsync.env || echo 8091)

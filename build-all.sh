@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.8.0}"
+VERSION="${1:-1.9.0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${SCRIPT_DIR}/dist"
 WORK_DIR="${SCRIPT_DIR}/build_multi"
@@ -93,6 +93,28 @@ echo [OK] Auto-start removed.
 pause
 WINEOF
 
+cat > "${WIN_DIR}/Run-Task.bat" << 'WINEOF'
+@echo off
+setlocal
+cd /d "%~dp0"
+if "%~1"=="" (
+    echo Usage:
+    echo   Run-Task.bat MyBackup.csisync
+    echo   Run-Task.bat --run-job prof_xxxxxxxx
+    echo   Run-Task.bat --list-jobs
+    echo Tip: You can also drag-and-drop any .csisync file onto Run-Task.bat!
+    pause
+    exit /b 0
+)
+if not exist ".venv\Scripts\python.exe" (
+    echo Please run Start-CSI-CloudSync.bat once first to initialize the environment.
+    pause
+    exit /b 1
+)
+".venv\Scripts\python.exe" app.py %*
+exit /b %ERRORLEVEL%
+WINEOF
+
 cat > "${WIN_DIR}/README-WINDOWS.txt" << 'WINEOF'
 CSI CloudSync for Windows (64-bit)
 ==================================
@@ -102,7 +124,12 @@ CSI CloudSync for Windows (64-bit)
    - Your browser opens http://127.0.0.1:8091 directly (no app login required!).
 3. Click "+ Connect Account / Cloud / PC" to connect OneDrive, Google Drive,
    Dropbox, SFTP/SSH, SMB, Nextcloud/WebDAV, FTP, or S3.
-4. (Optional) Run "Install-AutoStart.bat" to auto-start silently on Windows login.
+4. Portable .csisync Tasks & CLI Batch Runner:
+   - Export any saved job as a single .csisync file or 1-click .bat launcher.
+   - Drag-and-drop any .csisync file onto "Run-Task.bat", or run via Windows Task Scheduler:
+     Run-Task.bat --run-file "C:\path\to\MyBackup.csisync"
+     Run-Task.bat --run-job "MyBackup"
+5. (Optional) Run "Install-AutoStart.bat" to auto-start silently on Windows login.
 WINEOF
 
 (cd "${WORK_DIR}" && zip -qr "${DIST_DIR}/csi-cloudsync_${VERSION}_windows_amd64.zip" "CSI-CloudSync-Windows-${VERSION}")
@@ -160,6 +187,13 @@ if [ ! -x "${VENV_DIR}/bin/uvicorn" ]; then
   python3 -m venv "${VENV_DIR}"
   "${VENV_DIR}/bin/pip" install --quiet --upgrade pip
   "${VENV_DIR}/bin/pip" install --quiet -r "${RES_DIR}/requirements.txt"
+fi
+
+# Headless CLI batch runner when invoked with flags or a .csisync file
+if [ "$#" -gt 0 ]; then
+  export RCLONE_BIN="${RES_DIR}/bin/rclone"
+  export CLOUDSYNC_DATA_DIR="${DATA_DIR}"
+  exec "${VENV_DIR}/bin/python3" "${RES_DIR}/app.py" "$@"
 fi
 
 PORT="${CLOUDSYNC_PORT:-8091}"

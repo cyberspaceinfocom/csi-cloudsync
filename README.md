@@ -5,7 +5,7 @@
 Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, macOS (Apple Silicon & Intel), Linux (`.deb`), and Docker** — sync across **same PC, same LAN, remote networks, VPNs, and any cloud storage** with zero CLI commands.
 
 ## Interface Preview
-![CSI CloudSync v1.6.0 Dual-Pane Workspace](assets/csi-cloudsync-ui.png)
+![CSI CloudSync Dual-Pane Workspace](assets/csi-cloudsync-ui.png)
 
 ## Open-Source Feature Comparison
 ![CSI CloudSync v1.6.0 vs Open-Source Backup Tools](assets/csi-cloudsync-comparison-v1.6.0.png)
@@ -21,7 +21,7 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 - **Backup Analytics Dashboard:** Track total backup runs, success rate `%`, total data backed up, active scheduled/real-time jobs, and active cloud mounts.
 - **End-to-End Encrypted Cloud Vaults (`rclone crypt`):** Create zero-knowledge AES/NaCl encrypted vaults inside OneDrive, Google Drive, S3, or any remote — filenames, folder names, and file contents are encrypted locally before upload.
 - **Versioning / Safe Recycle Bin & Checksum Verify:** Optional `_versions/YYYY-MM-DD_HHMMSS` archival of overwritten/deleted files (`--backup-dir`) + hash integrity verification (`--checksum`).
-- **Real-Time Watch Mode + Pause/Resume + Export/Import Jobs:** Auto-sync local folders on file change (`realtime`), pause/resume individual scheduled jobs, export/import job lists as JSON, and inspect full Run History logs.
+- **Real-Time Watch Mode + Pause/Resume + Portable `.csisync` Task Files & 1-Click Batch Scripts:** Auto-sync local folders on file change (`realtime`), pause/resume individual scheduled jobs, export/import individual portable `.csisync` task files or bulk `.json` job lists, download 1-click OS batch scripts (`.sh` / `.bat` / `.command`), or run tasks headlessly via CLI (`csi-cloudsync --run-file MyBackup.csisync` / `--run-job <name>`).
 - **1-Click Single-File Restore & Live Storage Quota:** Toggle "Show Files" in the folder browser to download/restore any individual file from local or cloud storage; inspect live Used/Free storage quota (`rclone about` + local disk space).
 - **Backup Alerts & Notifications:** Automatic success/failure notifications via Telegram Bot, Webhook (Slack/Discord/Teams/n8n), or SMTP Email with built-in Test Alert.
 - **70+ Cloud Storage & Remote Connectors:** **19 OAuth 1-Click Browser Login clouds** (Microsoft OneDrive, Google Drive, Google Photos, Google Cloud Storage, Dropbox, Box, pCloud, Zoho WorkDrive, Yandex Disk, Jottacloud, kDrive, Internxt, Mail.ru, HiDrive, Huawei Drive, PikPak, ShareFile, Put.io), **22 Direct Key/NAS Presets** (SFTP/SSH with PEM key, SMB/Synology/TrueNAS, Nextcloud, ownCloud, WebDAV, FTP, Amazon S3, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces, MinIO, Azure Blob/Files, MEGA, Proton Drive, iCloud Drive, Storj, Koofr, Seafile, HTTP), **Encrypted Vaults (`rclone crypt`)**, PLUS a **Searchable All 70+ Providers** universal wizard!
@@ -34,16 +34,16 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 Download the installer for your OS from **[GitHub Releases](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)**:
 
 ### 1. Windows 10 / 11 (64-bit)
-- Download **`csi-cloudsync_1.8.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
+- Download **`csi-cloudsync_1.9.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login, or drag-and-drop any `.csisync` file onto **`Run-Task.bat`**.
 
 ### 2. macOS (Apple Silicon M1–M4 & Intel)
-- Download **`csi-cloudsync_1.8.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.8.0_macos_amd64.zip`** (Intel).
+- Download **`csi-cloudsync_1.9.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.9.0_macos_amd64.zip`** (Intel).
 - Extract and open **`CSI CloudSync.app`** (right-click → Open on first run). Run `Install-AutoStart.command` to auto-start on login.
 
 ### 3. Linux — Ubuntu / Debian / Linux Mint (`.deb`)
 ```bash
-wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.8.0/csi-cloudsync_1.8.0_amd64.deb
-sudo apt install ./csi-cloudsync_1.8.0_amd64.deb
+wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.9.0/csi-cloudsync_1.9.0_amd64.deb
+sudo apt install ./csi-cloudsync_1.9.0_amd64.deb
 ```
 
 ### 4. Docker Compose
@@ -56,7 +56,7 @@ docker compose up -d --build
 
 ## Build All Platform Packages From Source
 ```bash
-bash build-all.sh 1.8.0
+bash build-all.sh 1.9.0
 ```
 
 ## Open-Source License, Legal & Privacy

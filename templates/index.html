@@ -437,7 +437,7 @@
         </div>
       </div>
 
-      <!-- 4 CLASSIC SYNC MODES (FREEFILESYNC-STYLE) -->
+      <!-- 4 CLASSIC SYNC MODES -->
       <div class="mode-grid">
         <div class="mode-opt active" data-mode="copy" onclick="selectMode('copy')">
           <b>🛡️ Safe Copy</b>
@@ -636,9 +636,9 @@
         </div>
         <div class="row" style="flex-wrap:wrap;">
           <input id="jobsFilterInput" style="width:190px; padding:6px 10px;" placeholder="🔍 Filter jobs / history..." oninput="filterBottomTables()" />
-          <button class="btn btn-sm" onclick="exportProfiles()">⬇ Export Jobs JSON</button>
-          <button class="btn btn-sm" onclick="document.getElementById('importFileInp').click()">⬆ Import JSON</button>
-          <input type="file" id="importFileInp" accept=".json" style="display:none;" onchange="importProfilesFile(this)" />
+          <button class="btn btn-sm" onclick="exportProfiles()" title="Export all saved jobs as one JSON backup">⬇ Export All (.json)</button>
+          <button class="btn btn-sm btn-primary" onclick="document.getElementById('importFileInp').click()" title="Import a single .csisync task file or bulk .json export">⬆ Import (.csisync / .json)</button>
+          <input type="file" id="importFileInp" accept=".csisync,.json,application/json" style="display:none;" onchange="importProfilesFile(this)" />
         </div>
       </div>
       <div id="profilesPane">
@@ -2348,6 +2348,8 @@ async function loadProfiles() {
         <td style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${esc(p.last_status)}</span> ` : 'Never'} ${p.last_run_at ? esc(p.last_run_at.slice(0,16).replace('T',' ')) : ''}</td>
         <td class="row" style="flex-wrap:wrap;">
           <button class="btn btn-sm btn-green" onclick='runSavedProfile(${JSON.stringify(p.id)})'>▶ Run</button>
+          <button class="btn btn-sm" title="Download portable .csisync single-task file" onclick='downloadTaskFile(${JSON.stringify(p.id)}, ${JSON.stringify(p.name)})'>📄 .csisync</button>
+          <button class="btn btn-sm btn-purple" title="Download 1-click runnable batch script (.sh / .bat / .command) for double-click, cron, or Windows Task Scheduler" onclick='downloadBatchLauncher(${JSON.stringify(p.id)}, ${JSON.stringify(p.name)})'>⚡ Batch</button>
           <button class="btn btn-sm" onclick='toggleProfile(${JSON.stringify(p.id)})'>${enabled ? '⏸ Pause' : '▶ Resume'}</button>
           <button class="btn btn-sm" onclick='loadIntoEditor(${JSON.stringify(p)})'>Load</button>
           <button class="btn btn-sm btn-red" onclick='deleteProfile(${JSON.stringify(p.id)})'>✕</button>
@@ -2376,6 +2378,39 @@ async function exportProfiles() {
   } catch (e) { toast(`Error: ${e.message}`); }
 }
 
+async function downloadTaskFile(id, name) {
+  try {
+    const a = document.createElement('a');
+    a.href = `/api/profiles/${encodeURIComponent(id)}/csisync`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(`📄 Downloaded "${name}.csisync" portable task file!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+function detectBrowserOS() {
+  const ua = (navigator.userAgent || '').toLowerCase();
+  if (ua.includes('win')) return 'windows';
+  if (ua.includes('mac')) return 'macos';
+  return 'linux';
+}
+
+async function downloadBatchLauncher(id, name) {
+  try {
+    const osType = detectBrowserOS();
+    const ext = osType === 'windows' ? '.bat' : (osType === 'macos' ? '.command' : '.sh');
+    const a = document.createElement('a');
+    a.href = `/api/profiles/${encodeURIComponent(id)}/launcher?os_type=${encodeURIComponent(osType)}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(`⚡ Downloaded 1-click ${ext} batch runner for "${name}"!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
 async function importProfilesFile(input) {
   const file = input.files && input.files[0];
   if (!file) return;
@@ -2383,8 +2418,13 @@ async function importProfilesFile(input) {
     const text = await file.text();
     const json = JSON.parse(text);
     const r = await api('/api/profiles/import', { method: 'POST', body: JSON.stringify(json) });
-    toast(`✓ Imported ${r.imported} job(s)!`);
     await loadProfiles();
+    if (r.imported === 1 && r.last_profile) {
+      loadIntoEditor(r.last_profile);
+      toast(`✓ Imported & loaded "${r.last_profile.name}" into workspace!`);
+    } else {
+      toast(`✓ Imported ${r.imported} job(s)!`);
+    }
   } catch (e) { toast(`Import error: ${e.message}`); }
   input.value = '';
 }

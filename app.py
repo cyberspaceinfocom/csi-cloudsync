@@ -1575,7 +1575,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.8.0",
+        "version": "1.9.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -2209,19 +2209,166 @@ async def list_profiles() -> dict[str, Any]:
     return {"status": "ok", "profiles": [dict(r) for r in rows]}
 
 
+def _safe_filename_slug(name: str, fallback: str = "csi-task") -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").strip()).strip("._-")
+    return (slug[:64] or fallback)
+
+
+def _profile_row_to_csisync(row: dict[str, Any]) -> dict[str, Any]:
+    batch_items: list[dict[str, Any]] = []
+    raw_bjson = row.get("batch_items_json") or ""
+    if raw_bjson:
+        try:
+            parsed = json.loads(raw_bjson)
+            if isinstance(parsed, list):
+                batch_items = parsed
+        except Exception:
+            batch_items = []
+    elif isinstance(row.get("batch_items"), list):
+        batch_items = row["batch_items"]
+    return {
+        "format": "csi-cloudsync-task",
+        "version": "1.9.0",
+        "exported_at": _utc_now(),
+        "task": {
+            "id": str(row.get("id", "")),
+            "name": str(row.get("name", "Untitled Task")),
+            "source_remote": str(row.get("source_remote", "local")),
+            "source_path": str(row.get("source_path", "/")),
+            "dest_remote": str(row.get("dest_remote", "local")),
+            "dest_path": str(row.get("dest_path", "/")),
+            "mode": str(row.get("mode", "copy")),
+            "excludes": str(row.get("excludes", "")),
+            "includes": str(row.get("includes", "")),
+            "min_size": str(row.get("min_size", "")),
+            "max_size": str(row.get("max_size", "")),
+            "max_age": str(row.get("max_age", "")),
+            "transfers": int(row.get("transfers", 4) or 4),
+            "bwlimit": str(row.get("bwlimit", "")),
+            "schedule": str(row.get("schedule", "manual")),
+            "enabled": bool(row.get("enabled", 1)),
+            "keep_versions": bool(row.get("keep_versions", 0)),
+            "retention_days": int(row.get("retention_days", 0) or 0),
+            "checksum": bool(row.get("checksum", 0)),
+            "batch_items": batch_items,
+            "pre_cmd": str(row.get("pre_cmd", "")),
+            "post_cmd": str(row.get("post_cmd", "")),
+        },
+    }
+
+
 @app.get("/api/profiles/export", dependencies=[Depends(require_auth)])
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.8.0", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": "1.9.0", "profiles": rows}
+
+
+@app.get("/api/profiles/{pid}/csisync", dependencies=[Depends(require_auth)])
+async def export_single_csisync(pid: str) -> Response:
+    with _db() as conn:
+        r = conn.execute("SELECT * FROM sync_profiles WHERE id = ?", (pid,)).fetchone()
+    if not r:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    row = dict(r)
+    doc = _profile_row_to_csisync(row)
+    fname = f"{_safe_filename_slug(row.get('name', pid))}.csisync"
+    return Response(
+        content=json.dumps(doc, indent=2) + "\n",
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.get("/api/profiles/{pid}/launcher", dependencies=[Depends(require_auth)])
+async def export_profile_launcher(pid: str, os_type: str = "auto") -> Response:
+    if not re.match(r"^[A-Za-z0-9_-]{2,64}$", pid):
+        raise HTTPException(status_code=400, detail="Invalid profile ID")
+    with _db() as conn:
+        r = conn.execute("SELECT * FROM sync_profiles WHERE id = ?", (pid,)).fetchone()
+    if not r:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    row = dict(r)
+    safe_name = re.sub(r"[\r\n\"`$;&|<>]+", " ", str(row.get("name", pid))).strip() or pid
+    slug = _safe_filename_slug(safe_name, pid)
+    target = (os_type or "auto").lower().strip()
+    if target not in ("linux", "windows", "macos"):
+        target = "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux")
+
+    if target == "windows":
+        script = (
+            "@echo off\r\n"
+            "REM CSI CloudSync 1-Click Batch Runner (Windows)\r\n"
+            f"REM Task: {safe_name} ({pid})\r\n"
+            "setlocal\r\n"
+            "if exist \"%~dp0Run-Task.bat\" (\r\n"
+            f"    call \"%~dp0Run-Task.bat\" --run-job {pid}\r\n"
+            "    exit /b %ERRORLEVEL%\r\n"
+            ")\r\n"
+            "if exist \"C:\\CSI-CloudSync\\Run-Task.bat\" (\r\n"
+            f"    call \"C:\\CSI-CloudSync\\Run-Task.bat\" --run-job {pid}\r\n"
+            "    exit /b %ERRORLEVEL%\r\n"
+            ")\r\n"
+            "set \"PORT=8091\"\r\n"
+            f"echo Triggering CSI CloudSync job {pid} via http://127.0.0.1:%PORT% ...\r\n"
+            f"curl -fsS -X POST \"http://127.0.0.1:%PORT%/api/profiles/{pid}/run\"\r\n"
+            "echo.\r\n"
+        )
+        fname = f"{slug}.bat"
+    elif target == "macos":
+        script = (
+            "#!/usr/bin/env bash\n"
+            "# CSI CloudSync 1-Click Batch Runner (macOS)\n"
+            f"# Task: {safe_name} ({pid})\n"
+            "set -euo pipefail\n"
+            "for APP_BIN in \\\n"
+            "  \"/Applications/CSI CloudSync.app/Contents/MacOS/CSI-CloudSync\" \\\n"
+            "  \"$HOME/Applications/CSI CloudSync.app/Contents/MacOS/CSI-CloudSync\"; do\n"
+            "  if [ -x \"$APP_BIN\" ]; then\n"
+            f"    exec \"$APP_BIN\" --run-job \"{pid}\"\n"
+            "  fi\n"
+            "done\n"
+            "PORT=\"${CLOUDSYNC_PORT:-8091}\"\n"
+            f"echo \"Triggering CSI CloudSync job {pid} via http://127.0.0.1:${{PORT}} ...\"\n"
+            f"curl -fsS -X POST \"http://127.0.0.1:${{PORT}}/api/profiles/{pid}/run\"\n"
+            "echo \"\"\n"
+        )
+        fname = f"{slug}.command"
+    else:
+        script = (
+            "#!/usr/bin/env bash\n"
+            "# CSI CloudSync 1-Click Batch Runner (Linux)\n"
+            f"# Task: {safe_name} ({pid})\n"
+            "set -euo pipefail\n"
+            "if command -v csi-cloudsync >/dev/null 2>&1; then\n"
+            f"  exec csi-cloudsync --run-job \"{pid}\"\n"
+            "fi\n"
+            "PORT=\"${CLOUDSYNC_PORT:-8091}\"\n"
+            f"echo \"Triggering CSI CloudSync job {pid} via http://127.0.0.1:${{PORT}} ...\"\n"
+            f"curl -fsS -X POST \"http://127.0.0.1:${{PORT}}/api/profiles/{pid}/run\"\n"
+            "echo \"\"\n"
+        )
+        fname = f"{slug}.sh"
+
+    return Response(
+        content=script,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 @app.post("/api/profiles/import", dependencies=[Depends(require_auth)])
 async def import_profiles(payload: dict[str, Any]) -> dict[str, Any]:
-    items = payload.get("profiles") or []
-    if not isinstance(items, list):
-        raise HTTPException(status_code=400, detail="Expected JSON with 'profiles' list")
+    if isinstance(payload.get("profiles"), list):
+        items = payload["profiles"]
+    elif isinstance(payload.get("task"), dict):
+        items = [payload["task"]]
+    elif payload.get("name") and (payload.get("source_path") is not None or isinstance(payload.get("batch_items"), list)):
+        items = [payload]
+    else:
+        raise HTTPException(status_code=400, detail="Expected .csisync task file or JSON with 'profiles' list")
     imported = 0
+    last_pid: str | None = None
     now = _utc_now()
     with _db() as conn:
         for p in items:
@@ -2275,7 +2422,13 @@ async def import_profiles(payload: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
             imported += 1
-    return {"status": "ok", "imported": imported}
+            last_pid = pid
+        last_row = None
+        if last_pid:
+            r = conn.execute("SELECT * FROM sync_profiles WHERE id = ?", (last_pid,)).fetchone()
+            if r:
+                last_row = dict(r)
+    return {"status": "ok", "imported": imported, "last_profile": last_row}
 
 
 @app.post("/api/profiles", dependencies=[Depends(require_auth)])
@@ -3296,3 +3449,122 @@ async def api_analytics() -> dict[str, Any]:
         "connected_accounts": len(_list_rclone_remotes()),
         "daily": [dict(r) for r in reversed(recent)],
     }
+
+
+# ---------- Headless CLI Runner (--run-file <.csisync>, --run-job <id|name>, --list-jobs) ----------
+
+async def _cli_execute_profile_row(row: dict[str, Any]) -> int:
+    init_db()
+    job = _start_profile_row(row)
+    job_id = job["job_id"]
+    print(f"[CSI CloudSync] Starting task: {row.get('name', job_id)} (mode={row.get('mode', 'copy')})", flush=True)
+    last_line = ""
+    while True:
+        cur = ACTIVE_JOBS.get(job_id)
+        if not cur:
+            break
+        pct = float(cur.get("percent", 0.0) or 0.0)
+        fd = int(cur.get("files_done", 0) or 0)
+        ft = int(cur.get("files_total", 0) or 0)
+        spd = float(cur.get("speed_bps", 0.0) or 0.0) / (1024 * 1024)
+        cf = str(cur.get("current_file", "") or "")
+        line = f"[{pct:5.1f}%] files {fd}/{ft} | {spd:.2f} MB/s" + (f" | {cf}" if cf else "")
+        if line != last_line:
+            print(line, flush=True)
+            last_line = line
+        if cur.get("status") != "running":
+            status = cur.get("status", "unknown")
+            summary = cur.get("summary", "")
+            print(f"[CSI CloudSync] Finished: {status.upper()} — {summary}", flush=True)
+            return 0 if status == "success" else 1
+        await asyncio.sleep(0.4)
+    return 1
+
+
+def _cli_load_csisync_file(file_path: str) -> dict[str, Any]:
+    p = Path(file_path).expanduser().resolve()
+    if not p.exists() or not p.is_file():
+        raise FileNotFoundError(f"Task file not found: {p}")
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if isinstance(data.get("task"), dict):
+        t = data["task"]
+    elif isinstance(data.get("profiles"), list) and data["profiles"]:
+        t = data["profiles"][0]
+    elif isinstance(data, dict) and data.get("name"):
+        t = data
+    else:
+        raise ValueError("Invalid .csisync / .json task file")
+    bjson = t.get("batch_items_json", "")
+    if not bjson and isinstance(t.get("batch_items"), list):
+        bjson = json.dumps(t["batch_items"])
+    return {
+        "id": str(t.get("id") or f"file_{uuid.uuid4().hex[:8]}"),
+        "name": str(t.get("name", p.stem)),
+        "source_remote": str(t.get("source_remote", "local")),
+        "source_path": str(t.get("source_path", "/")),
+        "dest_remote": str(t.get("dest_remote", "local")),
+        "dest_path": str(t.get("dest_path", "/")),
+        "mode": str(t.get("mode", "copy")),
+        "excludes": str(t.get("excludes", "")),
+        "includes": str(t.get("includes", "")),
+        "min_size": str(t.get("min_size", "")),
+        "max_size": str(t.get("max_size", "")),
+        "max_age": str(t.get("max_age", "")),
+        "transfers": int(t.get("transfers", 4) or 4),
+        "bwlimit": str(t.get("bwlimit", "")),
+        "schedule": str(t.get("schedule", "manual")),
+        "enabled": 1,
+        "keep_versions": 1 if t.get("keep_versions") else 0,
+        "retention_days": int(t.get("retention_days", 0) or 0),
+        "checksum": 1 if t.get("checksum") else 0,
+        "batch_items_json": str(bjson or ""),
+        "pre_cmd": str(t.get("pre_cmd", "")),
+        "post_cmd": str(t.get("post_cmd", "")),
+    }
+
+
+def _cli_main(argv: list[str]) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="csi-cloudsync",
+        description="CSI CloudSync — Headless Batch Runner for .csisync task files and saved jobs",
+    )
+    parser.add_argument("task_file", nargs="?", help="Optional path to a .csisync task file to run immediately")
+    parser.add_argument("--run-file", dest="run_file", help="Run a portable .csisync (or .json) task file headlessly")
+    parser.add_argument("--run-job", dest="run_job", help="Run a saved job by ID or exact Name from cloudsync.db")
+    parser.add_argument("--list-jobs", action="store_true", help="List all saved backup jobs")
+    args = parser.parse_args(argv)
+
+    if args.list_jobs:
+        init_db()
+        with _db() as conn:
+            rows = conn.execute("SELECT id, name, mode, schedule, source_remote, source_path, dest_remote, dest_path FROM sync_profiles ORDER BY created_at DESC").fetchall()
+        if not rows:
+            print("No saved jobs found.")
+            return 0
+        for r in rows:
+            print(f"{r['id']}  |  {r['name']}  |  {r['mode']}  |  {r['schedule']}  |  {r['source_remote']}:{r['source_path']} -> {r['dest_remote']}:{r['dest_path']}")
+        return 0
+
+    target_file = args.run_file or args.task_file
+    if target_file:
+        row = _cli_load_csisync_file(target_file)
+        return asyncio.run(_cli_execute_profile_row(row))
+
+    if args.run_job:
+        init_db()
+        key = args.run_job.strip()
+        with _db() as conn:
+            r = conn.execute("SELECT * FROM sync_profiles WHERE id = ? OR name = ? LIMIT 1", (key, key)).fetchone()
+        if not r:
+            print(f"[CSI CloudSync] Error: Saved job not found: {key}", file=sys.stderr)
+            return 2
+        return asyncio.run(_cli_execute_profile_row(dict(r)))
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main(sys.argv[1:]))
