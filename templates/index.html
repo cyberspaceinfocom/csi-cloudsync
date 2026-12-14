@@ -268,7 +268,7 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.6.0</span></h1>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.7.0</span></h1>
         <small>All-in-One Open-Source Backup Suite • Multi-Batch Sync • Dedup Snapshots • Cloud Mount • Encrypted Vaults • Live OS Images</small>
       </div>
     </div>
@@ -809,27 +809,44 @@
     </div>
   </div>
 
-  <!-- CONNECT ACCOUNT / ENCRYPTED VAULT MODAL -->
+  <!-- CONNECT ACCOUNT / 70+ CLOUD PROVIDERS / ENCRYPTED VAULT MODAL -->
   <div id="accountModal" class="modal-bg">
-    <div class="modal">
+    <div class="modal" style="max-width:740px;">
       <div class="card-title">
-        <span>🔌 Connect Cloud Account / Remote PC / Encrypted Vault</span>
+        <span>🔌 Connect Any Cloud Account, Remote PC, NAS or Vault (70+ Providers)</span>
         <button class="btn btn-sm" onclick="closeModal('accountModal')">✕</button>
       </div>
       <div class="tabs">
-        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ OneDrive / GDrive / Dropbox</div>
-        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ Remote PC / VPN / S3</div>
+        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ 1-Click OAuth Clouds (19)</div>
+        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ PC / NAS / S3 / Keys (22)</div>
         <div class="tab" id="mTabCrypt" onclick="switchModalTab('crypt')">🔐 Encrypted Vault</div>
+        <div class="tab" id="mTabAll" onclick="switchModalTab('all')">🌐 All 70+ Clouds</div>
       </div>
 
-      <!-- CLOUD OAUTH -->
+      <!-- TAB 1: CLOUD OAUTH (19 PROVIDERS) -->
       <div id="modalCloudPane">
         <div style="margin-bottom:10px;">
-          <label>Provider</label>
-          <select id="oauthProvider">
+          <label>Select Cloud Provider (1-Click Browser Login)</label>
+          <select id="oauthProvider" onchange="onOauthProviderChange()">
             <option value="onedrive">Microsoft OneDrive (Personal / Business / SharePoint)</option>
             <option value="drive">Google Drive</option>
+            <option value="google photos">Google Photos</option>
+            <option value="google cloud storage">Google Cloud Storage (GCS)</option>
             <option value="dropbox">Dropbox</option>
+            <option value="box">Box</option>
+            <option value="pcloud">pCloud</option>
+            <option value="zoho">Zoho WorkDrive</option>
+            <option value="yandex">Yandex Disk</option>
+            <option value="jottacloud">Jottacloud</option>
+            <option value="kdrive">Infomaniak kDrive</option>
+            <option value="internxt">Internxt Drive</option>
+            <option value="mailru">Mail.ru Cloud</option>
+            <option value="hidrive">STRATO HiDrive</option>
+            <option value="huaweidrive">Huawei Cloud Drive</option>
+            <option value="pikpak">PikPak</option>
+            <option value="sharefile">Citrix ShareFile</option>
+            <option value="putio">Put.io</option>
+            <option value="premiumizeme">Premiumize.me</option>
           </select>
         </div>
         <div style="margin-bottom:12px;">
@@ -840,10 +857,10 @@
 
         <div id="oauthBox" style="display:none; margin-top:14px; padding:12px; background:var(--panel-2); border:1px solid var(--blue); border-radius:10px;">
           <div id="oauthStatusText" style="font-size:13px; margin-bottom:10px;">Waiting for login...</div>
-          <a id="oauthLinkBtn" href="#" target="_blank" class="btn btn-green" style="text-decoration:none; display:none;">🌐 Open Microsoft / Google Sign-In Page</a>
+          <a id="oauthLinkBtn" href="#" target="_blank" class="btn btn-green" style="text-decoration:none; display:none;">🌐 Open Cloud Sign-In Page</a>
           <div style="margin-top:10px; font-size:11px; color:var(--muted);">
             On this computer's browser (<code>127.0.0.1:8091</code>), login completes automatically after you sign in.
-            If you are on another PC, run <code>rclone authorize onedrive</code> there and paste the token JSON below:
+            If you are on another PC, run <code>rclone authorize &lt;provider&gt;</code> there and paste the token JSON below:
           </div>
           <div class="row" style="margin-top:8px;">
             <input id="manualTokenInput" placeholder='Optional: paste {"access_token":...} token JSON' />
@@ -852,22 +869,45 @@
         </div>
       </div>
 
-      <!-- DIRECT REMOTE (SFTP/SMB/WEBDAV/FTP/S3) -->
+      <!-- TAB 2: DIRECT REMOTE / CLOUD KEYS / NAS (22 PRESETS) -->
       <div id="modalRemotePane" style="display:none;">
         <div class="row" style="margin-bottom:10px;">
-          <div style="flex:1;">
-            <label>Connection Type</label>
+          <div style="flex:1.4;">
+            <label>Cloud / Remote Connection Type</label>
             <select id="remType" onchange="onRemTypeChange()">
-              <option value="sftp">SFTP / SSH (Remote Linux / Mac / Windows PC / VPN)</option>
-              <option value="smb">SMB / Windows Shared Folder (LAN / VPN)</option>
-              <option value="webdav">Nextcloud / WebDAV</option>
-              <option value="ftp">FTP / FTPS Server</option>
-              <option value="s3">Amazon S3 / Backblaze B2 / Cloudflare R2</option>
+              <optgroup label="Remote PC / LAN / VPN / NAS">
+                <option value="sftp">SFTP / SSH (Remote Linux / Mac / Windows PC / VPN)</option>
+                <option value="smb">SMB / Windows Shared Folder / Synology / TrueNAS</option>
+                <option value="webdav:nextcloud">Nextcloud (WebDAV)</option>
+                <option value="webdav:owncloud">ownCloud (WebDAV)</option>
+                <option value="webdav:other">Generic WebDAV Server</option>
+                <option value="ftp">FTP / FTPS Server</option>
+                <option value="http">HTTP / Web Directory (Read-Only)</option>
+              </optgroup>
+              <optgroup label="S3 &amp; Object Storage">
+                <option value="s3:AWS">Amazon S3 (AWS)</option>
+                <option value="s3:Cloudflare">Cloudflare R2 (S3)</option>
+                <option value="b2">Backblaze B2 Cloud Storage (Native)</option>
+                <option value="s3:Wasabi">Wasabi Hot Cloud Storage (S3)</option>
+                <option value="s3:DigitalOcean">DigitalOcean Spaces (S3)</option>
+                <option value="s3:Minio">MinIO / Self-Hosted S3</option>
+                <option value="s3:Other">Other S3 (Oracle / IDrive e2 / Scaleway / Linode / Ceph)</option>
+                <option value="azureblob">Microsoft Azure Blob Storage</option>
+                <option value="azurefiles">Microsoft Azure Files</option>
+              </optgroup>
+              <optgroup label="Direct Login Cloud Storage">
+                <option value="mega">MEGA Cloud Storage</option>
+                <option value="protondrive">Proton Drive</option>
+                <option value="iclouddrive">Apple iCloud Drive</option>
+                <option value="storj">Storj Decentralized Cloud</option>
+                <option value="koofr">Koofr Cloud Storage</option>
+                <option value="seafile">Seafile Server</option>
+              </optgroup>
             </select>
           </div>
           <div style="flex:1;">
             <label>Account Name</label>
-            <input id="remName" placeholder="e.g. office_pc or nextcloud_files" />
+            <input id="remName" placeholder="e.g. office_pc, cloudflare_r2, my_mega" />
           </div>
         </div>
 
@@ -878,23 +918,35 @@
           </div>
         </div>
         <div id="remWebdavFields" style="display:none; margin-bottom:10px;">
-          <label>WebDAV URL (Nextcloud / ownCloud / WebDAV Server)</label>
+          <label id="remUrlLabel">Server / WebDAV URL</label>
           <input id="remUrl" value="" placeholder="https://your-cloud.example.com/remote.php/dav/files/USERNAME/" />
         </div>
         <div id="remUserFields" class="row" style="margin-bottom:10px;">
-          <div style="flex:1;"><label>Username</label><input id="remUser" /></div>
-          <div style="flex:1;"><label>Password (optional if using SSH Key)</label><input id="remPass" type="password" /></div>
+          <div style="flex:1;"><label id="remUserLabel">Username / Email</label><input id="remUser" /></div>
+          <div style="flex:1;"><label id="remPassLabel">Password (optional if using SSH Key)</label><input id="remPass" type="password" /></div>
+        </div>
+        <div id="rem2faFields" style="display:none; margin-bottom:10px;">
+          <label>2FA / OTP Code (optional, for Proton Drive 2FA)</label>
+          <input id="remOtp2fa" placeholder="6-digit authenticator code if 2FA enabled" />
         </div>
         <div id="remSftpKeyFields" style="margin-bottom:10px;">
           <label>SSH Private Key PEM (optional, for passwordless SFTP)</label>
           <textarea id="remSftpKey" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;..."></textarea>
         </div>
+        <div id="remStorjFields" style="display:none; margin-bottom:10px;">
+          <label>Storj Access Grant</label>
+          <textarea id="remAccessGrant" rows="2" placeholder="Paste your Storj serialized access grant..."></textarea>
+        </div>
         <div id="remS3Fields" style="display:none;">
           <div class="row" style="margin-bottom:10px;">
-            <div style="flex:1;"><label>Access Key ID</label><input id="remS3Key" /></div>
-            <div style="flex:1;"><label>Secret Access Key</label><input id="remS3Secret" type="password" /></div>
+            <div style="flex:1;"><label id="remKey1Label">Access Key ID</label><input id="remS3Key" /></div>
+            <div style="flex:1;"><label id="remKey2Label">Secret Access Key</label><input id="remS3Secret" type="password" /></div>
           </div>
-          <div class="row" style="margin-bottom:10px;">
+          <div id="remAzureShareRow" style="display:none; margin-bottom:10px;">
+            <label>Azure Files Share Name</label>
+            <input id="remShareName" placeholder="e.g. backups" />
+          </div>
+          <div id="remS3ExtraRow" class="row" style="margin-bottom:10px;">
             <div style="flex:1;"><label>Endpoint (optional)</label><input id="remS3Endpoint" placeholder="s3.amazonaws.com" /></div>
             <div style="flex:1;"><label>Region</label><input id="remS3Region" placeholder="ap-south-1" /></div>
           </div>
@@ -902,7 +954,7 @@
         <button class="btn btn-green" onclick="saveDirectRemote()">✓ Save &amp; Connect Account</button>
       </div>
 
-      <!-- ENCRYPTED CLOUD VAULT (RCLONE CRYPT) -->
+      <!-- TAB 3: ENCRYPTED CLOUD VAULT (RCLONE CRYPT) -->
       <div id="modalCryptPane" style="display:none;">
         <p style="margin:0 0 12px; font-size:12px; color:var(--muted);">
           Creates a zero-knowledge <b>AES/NaCl Encrypted Vault</b> (via <code>rclone crypt</code>) inside any connected cloud account. Filenames, folder names, and file contents are encrypted locally before upload.
@@ -932,6 +984,27 @@
           </div>
         </div>
         <button class="btn btn-purple" onclick="saveCryptVault()">🔐 Create Encrypted Vault</button>
+      </div>
+
+      <!-- TAB 4: ALL 70+ RCLONE CLOUD PROVIDERS (UNIVERSAL DYNAMIC PICKER) -->
+      <div id="modalAllPane" style="display:none;">
+        <div class="row" style="margin-bottom:10px;">
+          <input id="allProvSearch" placeholder="🔍 Search 70+ cloud providers (e.g. Oracle, Alibaba, Swift, HDFS, Gofile, Union, Chunker, Filen...)" oninput="renderAllProvidersList()" />
+          <span class="pill" id="allProvCount">Loading...</span>
+        </div>
+        <div id="allProvList" class="folder-list" style="max-height:200px;"></div>
+        <div id="allProvFormBox" style="display:none; margin-top:12px; padding:12px; background:var(--panel-2); border:1px solid var(--blue); border-radius:10px;">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+            <b id="allProvSelectedTitle">Selected Provider</b>
+            <button class="btn btn-sm btn-primary" id="allProvUseOauthBtn" style="display:none;" onclick="jumpToOauthFromAll()">🔐 Use 1-Click Browser Login Instead</button>
+          </div>
+          <div style="margin-bottom:10px;">
+            <label>Account Name (2–40 chars, no spaces)</label>
+            <input id="allProvAccName" placeholder="e.g. my_cloud_backup" />
+          </div>
+          <div id="allProvDynamicFields"></div>
+          <button class="btn btn-green" style="margin-top:8px;" onclick="saveGenericRemote()">✓ Save &amp; Connect Provider</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1321,7 +1394,10 @@ function closeModal(id) {
   if (id === 'accountModal' && state.oauthTimer) { clearInterval(state.oauthTimer); state.oauthTimer = null; }
 }
 
-// ---------- Connect Account / Crypt Vault Modal ----------
+// ---------- Connect Account / 70+ Providers / Crypt Vault Modal ----------
+let _allProviders = [];
+let _selectedAllProvider = null;
+
 function openAccountModal() {
   document.getElementById('oauthBox').style.display = 'none';
   document.getElementById('accountModal').classList.add('open');
@@ -1331,21 +1407,147 @@ function switchModalTab(tab) {
   document.getElementById('mTabCloud').classList.toggle('active', tab === 'cloud');
   document.getElementById('mTabRemote').classList.toggle('active', tab === 'remote');
   document.getElementById('mTabCrypt').classList.toggle('active', tab === 'crypt');
+  document.getElementById('mTabAll').classList.toggle('active', tab === 'all');
   document.getElementById('modalCloudPane').style.display = tab === 'cloud' ? 'block' : 'none';
   document.getElementById('modalRemotePane').style.display = tab === 'remote' ? 'block' : 'none';
   document.getElementById('modalCryptPane').style.display = tab === 'crypt' ? 'block' : 'none';
+  document.getElementById('modalAllPane').style.display = tab === 'all' ? 'block' : 'none';
+  if (tab === 'all' && !_allProviders.length) loadAllProviders();
+}
+
+function onOauthProviderChange() {
+  const p = document.getElementById('oauthProvider').value;
+  const slug = p.replace(/[^a-z0-9]+/gi, '_').toLowerCase();
+  const inp = document.getElementById('oauthName');
+  if (!inp.value || inp.value.startsWith('my_')) inp.value = 'my_' + slug;
 }
 
 function onRemTypeChange() {
-  const t = document.getElementById('remType').value;
-  document.getElementById('remHostFields').style.display = (t === 'sftp' || t === 'ftp' || t === 'smb') ? 'block' : 'none';
-  document.getElementById('remWebdavFields').style.display = (t === 'webdav') ? 'block' : 'none';
-  document.getElementById('remUserFields').style.display = (t !== 's3') ? 'flex' : 'none';
-  document.getElementById('remSftpKeyFields').style.display = (t === 'sftp') ? 'block' : 'none';
-  document.getElementById('remS3Fields').style.display = (t === 's3') ? 'block' : 'none';
-  if (t === 'sftp') document.getElementById('remPort').value = '22';
-  if (t === 'ftp') document.getElementById('remPort').value = '21';
-  if (t === 'smb') document.getElementById('remPort').value = '445';
+  const raw = document.getElementById('remType').value;
+  const [baseType, sub] = raw.split(':');
+  const isHost = (baseType === 'sftp' || baseType === 'ftp' || baseType === 'smb');
+  const isUrl = (baseType === 'webdav' || baseType === 'seafile' || baseType === 'http');
+  const isUser = (baseType === 'sftp' || baseType === 'ftp' || baseType === 'smb' || baseType === 'webdav' || baseType === 'mega' || baseType === 'protondrive' || baseType === 'iclouddrive' || baseType === 'koofr' || baseType === 'seafile');
+  const isKeyPair = (baseType === 's3' || baseType === 'b2' || baseType === 'azureblob' || baseType === 'azurefiles');
+
+  document.getElementById('remHostFields').style.display = isHost ? 'block' : 'none';
+  document.getElementById('remWebdavFields').style.display = isUrl ? 'block' : 'none';
+  document.getElementById('remUserFields').style.display = isUser ? 'flex' : 'none';
+  document.getElementById('rem2faFields').style.display = (baseType === 'protondrive') ? 'block' : 'none';
+  document.getElementById('remSftpKeyFields').style.display = (baseType === 'sftp') ? 'block' : 'none';
+  document.getElementById('remStorjFields').style.display = (baseType === 'storj') ? 'block' : 'none';
+  document.getElementById('remS3Fields').style.display = isKeyPair ? 'block' : 'none';
+  document.getElementById('remAzureShareRow').style.display = (baseType === 'azurefiles') ? 'block' : 'none';
+  document.getElementById('remS3ExtraRow').style.display = (baseType === 's3') ? 'flex' : 'none';
+
+  if (baseType === 'sftp') document.getElementById('remPort').value = '22';
+  if (baseType === 'ftp') document.getElementById('remPort').value = '21';
+  if (baseType === 'smb') document.getElementById('remPort').value = '445';
+  if (baseType === 'b2') {
+    document.getElementById('remKey1Label').textContent = 'Account ID or Application Key ID';
+    document.getElementById('remKey2Label').textContent = 'Application Key';
+  } else if (baseType === 'azureblob' || baseType === 'azurefiles') {
+    document.getElementById('remKey1Label').textContent = 'Storage Account Name';
+    document.getElementById('remKey2Label').textContent = 'Storage Account Key';
+  } else {
+    document.getElementById('remKey1Label').textContent = 'Access Key ID';
+    document.getElementById('remKey2Label').textContent = 'Secret Access Key';
+  }
+  const ep = document.getElementById('remS3Endpoint');
+  if (sub === 'Cloudflare') ep.placeholder = 'https://<ACCOUNT_ID>.r2.cloudflarestorage.com';
+  else if (sub === 'Wasabi') ep.placeholder = 's3.wasabisys.com';
+  else if (sub === 'DigitalOcean') ep.placeholder = 'nyc3.digitaloceanspaces.com';
+  else if (sub === 'Minio') ep.placeholder = 'http://192.168.1.50:9000';
+  else ep.placeholder = 's3.amazonaws.com (optional)';
+}
+
+async function loadAllProviders() {
+  const list = document.getElementById('allProvList');
+  list.innerHTML = `<div class="folder-item" style="color:var(--muted);">Loading all rclone cloud providers...</div>`;
+  try {
+    const r = await api('/api/providers');
+    _allProviders = r.providers || [];
+    document.getElementById('allProvCount').textContent = `${_allProviders.length} Providers`;
+    renderAllProvidersList();
+  } catch (e) {
+    list.innerHTML = `<div class="folder-item" style="color:var(--red);">${esc(e.message)}</div>`;
+  }
+}
+
+function renderAllProvidersList() {
+  const q = (document.getElementById('allProvSearch').value || '').trim().toLowerCase();
+  const list = document.getElementById('allProvList');
+  const filtered = _allProviders.filter(p => !q || p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q));
+  if (!filtered.length) {
+    list.innerHTML = `<div class="folder-item" style="color:var(--muted);">No matching cloud providers found.</div>`;
+    return;
+  }
+  list.innerHTML = filtered.map(p => `
+    <div class="folder-item" onclick='selectAllProvider(${JSON.stringify(p.name)})'>
+      <span><b>${esc(p.description)}</b> <small style="color:var(--muted);">(<code>${esc(p.name)}</code>)</small></span>
+      <span>${p.is_oauth ? '<span class="tag tag-ok">OAuth</span>' : '<span class="tag tag-run">Direct</span>'}</span>
+    </div>`).join('');
+}
+
+function selectAllProvider(pname) {
+  const p = _allProviders.find(x => x.name === pname);
+  if (!p) return;
+  _selectedAllProvider = p;
+  document.getElementById('allProvFormBox').style.display = 'block';
+  document.getElementById('allProvSelectedTitle').textContent = `Configure: ${p.description} (${p.name})`;
+  document.getElementById('allProvAccName').value = 'my_' + p.name.replace(/[^a-z0-9]+/gi, '_').toLowerCase();
+  const oauthSel = document.getElementById('oauthProvider');
+  const hasOauthOpt = [...oauthSel.options].some(o => o.value === p.name);
+  document.getElementById('allProvUseOauthBtn').style.display = (p.is_oauth && hasOauthOpt) ? 'inline-flex' : 'none';
+
+  const box = document.getElementById('allProvDynamicFields');
+  if (!p.options.length) {
+    box.innerHTML = `<div style="font-size:12px; color:var(--muted); margin-bottom:8px;">No extra options required — click Save to connect.</div>`;
+    return;
+  }
+  box.innerHTML = p.options.map(o => {
+    const reqMark = o.required ? ' <span style="color:var(--red);">*</span>' : '';
+    const fieldId = `genOpt_${o.name}`;
+    if (o.examples && o.examples.length) {
+      return `<div style="margin-bottom:8px;">
+        <label>${esc(o.name)}${reqMark} — <span style="color:var(--muted);">${esc(o.help)}</span></label>
+        <input id="${esc(fieldId)}" data-opt="${esc(o.name)}" list="dl_${esc(fieldId)}" value="${esc(o.default)}" placeholder="${esc(o.examples[0].value)}" />
+        <datalist id="dl_${esc(fieldId)}">${o.examples.map(ex => `<option value="${esc(ex.value)}">${esc(ex.help)}</option>`).join('')}</datalist>
+      </div>`;
+    }
+    return `<div style="margin-bottom:8px;">
+      <label>${esc(o.name)}${reqMark} — <span style="color:var(--muted);">${esc(o.help)}</span></label>
+      <input id="${esc(fieldId)}" data-opt="${esc(o.name)}" type="${o.is_password ? 'password' : 'text'}" value="${esc(o.default)}" placeholder="${o.required ? 'Required' : 'Optional'}" />
+    </div>`;
+  }).join('');
+}
+
+function jumpToOauthFromAll() {
+  if (!_selectedAllProvider) return;
+  document.getElementById('oauthProvider').value = _selectedAllProvider.name;
+  onOauthProviderChange();
+  switchModalTab('cloud');
+}
+
+async function saveGenericRemote() {
+  if (!_selectedAllProvider) return toast('Pick a provider from the list first');
+  const name = document.getElementById('allProvAccName').value.trim();
+  if (!name) return toast('Enter an Account Name');
+  const options = {};
+  document.querySelectorAll('#allProvDynamicFields [data-opt]').forEach(el => {
+    const val = el.value.trim();
+    if (val) options[el.dataset.opt] = val;
+  });
+  try {
+    const r = await api('/api/remotes/generic', {
+      method: 'POST',
+      body: JSON.stringify({ name, provider: _selectedAllProvider.name, options }),
+    });
+    state.remotes = r.remotes;
+    populateSelects();
+    closeModal('accountModal');
+    toast(`✓ Connected "${name}" (${_selectedAllProvider.description})!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
 }
 
 async function startOAuth() {
@@ -1405,16 +1607,22 @@ async function submitManualToken() {
 }
 
 async function saveDirectRemote() {
+  const rawType = document.getElementById('remType').value;
+  const [baseType, sub] = rawType.split(':');
   const payload = {
     name: document.getElementById('remName').value.trim(),
-    type: document.getElementById('remType').value,
+    type: baseType,
     host: document.getElementById('remHost').value.trim(),
     port: document.getElementById('remPort').value.trim(),
     user: document.getElementById('remUser').value.trim(),
     password: document.getElementById('remPass').value,
+    otp_2fa: document.getElementById('remOtp2fa').value.trim(),
     key_pem: document.getElementById('remSftpKey').value.trim(),
     url: document.getElementById('remUrl').value.trim(),
-    vendor: 'nextcloud',
+    vendor: (baseType === 'webdav' && sub) ? sub : 'nextcloud',
+    share_name: document.getElementById('remShareName').value.trim(),
+    access_grant: document.getElementById('remAccessGrant').value.trim(),
+    s3_provider: (baseType === 's3' && sub) ? sub : 'AWS',
     access_key_id: document.getElementById('remS3Key').value.trim(),
     secret_access_key: document.getElementById('remS3Secret').value,
     endpoint: document.getElementById('remS3Endpoint').value.trim(),

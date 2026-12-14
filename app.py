@@ -376,6 +376,16 @@ def _list_rclone_remotes() -> list[dict[str, Any]]:
             info = "Dropbox"
         elif rtype == "crypt":
             info = f"Encrypted → {cp.get(section, 'remote', fallback='')}"
+        elif rtype in ("mega", "protondrive", "koofr", "seafile", "iclouddrive"):
+            info = cp.get(section, "user", fallback=cp.get(section, "username", fallback=cp.get(section, "apple_id", fallback=rtype)))
+        elif rtype in ("b2", "azureblob", "azurefiles"):
+            info = cp.get(section, "account", fallback=rtype)
+        elif rtype == "http":
+            info = cp.get(section, "url", fallback="HTTP")
+        elif rtype in ("box", "pcloud", "yandex", "zoho", "jottacloud", "kdrive", "internxt", "mailru", "hidrive", "huaweidrive", "pikpak", "sharefile", "putio", "google photos", "google cloud storage", "storj"):
+            info = rtype.replace("_", " ").title()
+        else:
+            info = cp.get(section, "url", fallback=cp.get(section, "host", fallback=cp.get(section, "user", fallback=rtype)))
         out.append({"name": section, "type": rtype, "info": info})
     return out
 
@@ -1361,33 +1371,51 @@ class LoginRequest(BaseModel):
     password: str
 
 
+OAUTH_PROVIDERS = {
+    "onedrive", "drive", "google photos", "google cloud storage", "dropbox",
+    "box", "pcloud", "yandex", "zoho", "jottacloud", "kdrive", "internxt",
+    "mailru", "hidrive", "huaweidrive", "pikpak", "sharefile", "putio", "premiumizeme",
+}
+
+_PROVIDERS_CACHE: list[dict[str, Any]] | None = None
+
+
 class OAuthStartRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=40)
-    provider: str = Field(..., pattern="^(onedrive|drive|dropbox)$")
+    provider: str = Field(..., min_length=2, max_length=40)
 
 
 class OAuthManualTokenRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=40)
-    provider: str = Field(..., pattern="^(onedrive|drive|dropbox)$")
+    provider: str = Field(..., min_length=2, max_length=40)
     token_json: str = Field(..., min_length=10)
 
 
 class RemoteCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=40)
-    type: str = Field(..., pattern="^(sftp|ftp|smb|webdav|s3)$")
+    type: str = Field(..., pattern="^(sftp|ftp|smb|webdav|s3|b2|mega|protondrive|azureblob|azurefiles|iclouddrive|storj|koofr|seafile|http)$")
     host: str = ""
     port: str = ""
     user: str = ""
     password: str = ""
+    otp_2fa: str = ""
     key_pem: str = ""
     url: str = ""
     vendor: str = "nextcloud"
     domain: str = ""
+    share_name: str = ""
+    access_grant: str = ""
     s3_provider: str = "AWS"
     access_key_id: str = ""
     secret_access_key: str = ""
     region: str = ""
     endpoint: str = ""
+
+
+class GenericRemoteCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=40)
+    provider: str = Field(..., min_length=2, max_length=40)
+    options: dict[str, str] = Field(default_factory=dict)
 
 
 class CryptCreateRequest(BaseModel):
@@ -1545,7 +1573,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.6.0",
+        "version": "1.7.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -1558,6 +1586,76 @@ async def bootstrap() -> dict[str, Any]:
 
 
 # ---------- Remotes & OAuth ----------
+
+@app.get("/api/providers", dependencies=[Depends(require_auth)])
+async def get_rclone_providers() -> dict[str, Any]:
+    """Return all 70+ cloud storage providers supported by the bundled rclone binary."""
+    global _PROVIDERS_CACHE
+    if _PROVIDERS_CACHE is None:
+        rc, out, err = await _run_rclone_cmd(["config", "providers"], timeout=20)
+        if rc != 0:
+            raise HTTPException(status_code=500, detail=f"Failed to query rclone providers: {err[:200]}")
+        raw = json.loads(out or "[]")
+        catalog: list[dict[str, Any]] = []
+        for p in raw:
+            pname = str(p.get("Name", "")).strip()
+            if not pname or pname == "local":
+                continue
+            opts = []
+            is_oauth = pname in OAUTH_PROVIDERS
+            for o in p.get("Options", []):
+                oname = str(o.get("Name", "")).strip()
+                if oname == "token":
+                    is_oauth = True
+                if o.get("Hide", 0) != 0 or o.get("Advanced", False):
+                    continue
+                if oname in ("token", "config_is_local", "config_refresh_token", "encoding"):
+                    continue
+                opts.append({
+                    "name": oname,
+                    "help": str(o.get("Help", "")).splitlines()[0][:180] if o.get("Help") else "",
+                    "required": bool(o.get("Required", False)),
+                    "is_password": bool(o.get("IsPassword", False)),
+                    "default": str(o.get("DefaultStr", "") or ""),
+                    "examples": [
+                        {"value": str(ex.get("Value", "")), "help": str(ex.get("Help", ""))[:80]}
+                        for ex in (o.get("Examples") or [])[:18]
+                    ],
+                })
+            catalog.append({
+                "name": pname,
+                "description": str(p.get("Description", pname)),
+                "is_oauth": is_oauth,
+                "options": opts[:14],
+            })
+        catalog.sort(key=lambda x: x["description"].lower())
+        _PROVIDERS_CACHE = catalog
+    return {"status": "ok", "count": len(_PROVIDERS_CACHE), "providers": _PROVIDERS_CACHE}
+
+
+@app.post("/api/remotes/generic", dependencies=[Depends(require_auth)])
+async def create_generic_remote(req: GenericRemoteCreateRequest) -> dict[str, Any]:
+    name = req.name.strip()
+    if not VALID_REMOTE_NAME.match(name):
+        raise HTTPException(status_code=400, detail="Name must be 2-40 chars (letters, numbers, _, -)")
+    prov_data = await get_rclone_providers()
+    valid_providers = {p["name"] for p in prov_data["providers"]}
+    if req.provider not in valid_providers:
+        raise HTTPException(status_code=400, detail=f"Unknown provider: {req.provider}")
+    args = ["config", "create", name, req.provider, "--non-interactive"]
+    for k, v in req.options.items():
+        ks = str(k).strip()
+        vs = str(v).strip()
+        if not vs:
+            continue
+        if not re.match(r"^[A-Za-z0-9_]{1,50}$", ks):
+            raise HTTPException(status_code=400, detail=f"Invalid option key: {ks}")
+        args.append(f"{ks}={vs}")
+    rc, _, err = await _run_rclone_cmd(args, timeout=25)
+    if rc != 0:
+        raise HTTPException(status_code=400, detail=f"Failed to save {req.provider} account: {err[:300]}")
+    return {"status": "ok", "name": name, "type": req.provider, "remotes": _list_rclone_remotes()}
+
 
 @app.get("/api/remotes", dependencies=[Depends(require_auth)])
 async def get_remotes() -> dict[str, Any]:
@@ -1618,6 +1716,52 @@ async def create_remote(req: RemoteCreateRequest) -> dict[str, Any]:
             args.append(f"region={req.region.strip()}")
         if req.endpoint:
             args.append(f"endpoint={req.endpoint.strip()}")
+    elif req.type == "b2":
+        if not req.access_key_id or not req.secret_access_key:
+            raise HTTPException(status_code=400, detail="Account ID / Key ID and Application Key required for Backblaze B2")
+        args.extend([f"account={req.access_key_id.strip()}", f"key={req.secret_access_key.strip()}"])
+    elif req.type == "mega":
+        if not req.user or not req.password:
+            raise HTTPException(status_code=400, detail="Email and password required for MEGA")
+        args.extend([f"user={req.user.strip()}", f"pass={req.password}"])
+    elif req.type == "protondrive":
+        if not req.user or not req.password:
+            raise HTTPException(status_code=400, detail="Username and password required for Proton Drive")
+        args.extend([f"username={req.user.strip()}", f"password={req.password}"])
+        if req.otp_2fa.strip():
+            args.append(f"2fa={req.otp_2fa.strip()}")
+    elif req.type == "azureblob":
+        if not req.access_key_id or (not req.secret_access_key and not req.url):
+            raise HTTPException(status_code=400, detail="Storage Account Name and Account Key (or SAS URL) required for Azure Blob")
+        args.append(f"account={req.access_key_id.strip()}")
+        if req.secret_access_key:
+            args.append(f"key={req.secret_access_key.strip()}")
+        if req.url.strip():
+            args.append(f"sas_url={req.url.strip()}")
+    elif req.type == "azurefiles":
+        if not req.access_key_id or not req.share_name or not req.secret_access_key:
+            raise HTTPException(status_code=400, detail="Account Name, Share Name, and Account Key required for Azure Files")
+        args.extend([f"account={req.access_key_id.strip()}", f"share_name={req.share_name.strip()}", f"key={req.secret_access_key.strip()}"])
+    elif req.type == "iclouddrive":
+        if not req.user or not req.password:
+            raise HTTPException(status_code=400, detail="Apple ID and password required for iCloud Drive")
+        args.extend([f"apple_id={req.user.strip()}", f"password={req.password}"])
+    elif req.type == "storj":
+        if not req.access_grant.strip():
+            raise HTTPException(status_code=400, detail="Access Grant required for Storj")
+        args.append(f"access_grant={req.access_grant.strip()}")
+    elif req.type == "koofr":
+        if not req.user or not req.password:
+            raise HTTPException(status_code=400, detail="Email and App Password required for Koofr")
+        args.extend(["provider=koofr", f"user={req.user.strip()}", f"password={req.password}"])
+    elif req.type == "seafile":
+        if not req.url or not req.user or not req.password:
+            raise HTTPException(status_code=400, detail="Server URL, email, and password required for Seafile")
+        args.extend([f"url={req.url.strip()}", f"user={req.user.strip()}", f"pass={req.password}"])
+    elif req.type == "http":
+        if not req.url.strip():
+            raise HTTPException(status_code=400, detail="URL required for HTTP remote")
+        args.append(f"url={req.url.strip()}")
 
     rc, _, err = await _run_rclone_cmd(args, timeout=20)
     if rc != 0:
@@ -1630,6 +1774,8 @@ async def oauth_start(req: OAuthStartRequest) -> dict[str, Any]:
     name = req.name.strip()
     if not VALID_REMOTE_NAME.match(name):
         raise HTTPException(status_code=400, detail="Account name must be 2-40 chars (letters, numbers, _, -)")
+    if req.provider not in OAUTH_PROVIDERS:
+        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {req.provider}")
     # Cancel any existing pending OAuth process so port 53682 is free
     for old_sid, old in list(OAUTH_SESSIONS.items()):
         proc = old.get("proc")
@@ -1699,6 +1845,8 @@ async def oauth_manual(req: OAuthManualTokenRequest) -> dict[str, Any]:
     name = req.name.strip()
     if not VALID_REMOTE_NAME.match(name):
         raise HTTPException(status_code=400, detail="Invalid account name")
+    if req.provider not in OAUTH_PROVIDERS:
+        raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {req.provider}")
     tok = _extract_oauth_token_json(req.token_json) or req.token_json.strip()
     try:
         json.loads(tok)
@@ -2060,7 +2208,7 @@ async def list_profiles() -> dict[str, Any]:
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.6.0", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": "1.7.0", "profiles": rows}
 
 
 @app.post("/api/profiles/import", dependencies=[Depends(require_auth)])
