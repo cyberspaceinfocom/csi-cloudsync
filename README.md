@@ -4,6 +4,12 @@
 
 Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, macOS (Apple Silicon & Intel), Linux (`.deb`), and Docker** — sync across **same PC, same LAN, remote networks, VPNs, and any cloud storage** with zero CLI commands.
 
+## Interface Preview
+![CSI CloudSync v1.6.0 Dual-Pane Workspace](assets/csi-cloudsync-ui.png)
+
+## Open-Source Feature Comparison
+![CSI CloudSync v1.6.0 vs Open-Source Backup Tools](assets/csi-cloudsync-comparison-v1.6.0.png)
+
 ## Features
 - **Zero-Friction Local Experience:** Opens directly with **no app login required** on your computer (`http://127.0.0.1:8091`) — sign in only when connecting your own cloud accounts. Optional password lock is supported via `CLOUDSYNC_PASSWORD` if exposing over a shared network.
 - **Dual-Pane Visual UI:** Source `⇄` Destination, Visual Folder Browser, auto-detected drives/folders (`C:\`, `D:\`, `/Volumes`, `/mnt`, `Home`), New Folder.
