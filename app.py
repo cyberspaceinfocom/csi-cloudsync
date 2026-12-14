@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import shutil
+import smtplib
 import socket
 import sqlite3
 import string
@@ -24,12 +25,13 @@ import urllib.parse
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, Iterator
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
@@ -236,6 +238,12 @@ def init_db() -> None:
             )
             """
         )
+        # Safe additive migrations for v1.4.0 profile options
+        cols = {c[1] for c in conn.execute("PRAGMA table_info(sync_profiles)").fetchall()}
+        if "keep_versions" not in cols:
+            conn.execute("ALTER TABLE sync_profiles ADD COLUMN keep_versions INTEGER NOT NULL DEFAULT 0")
+        if "checksum" not in cols:
+            conn.execute("ALTER TABLE sync_profiles ADD COLUMN checksum INTEGER NOT NULL DEFAULT 0")
 
 
 def _get_setting(key: str, default: str = "") -> str:
@@ -352,6 +360,8 @@ def _list_rclone_remotes() -> list[dict[str, Any]]:
             info = "Google Drive"
         elif rtype == "dropbox":
             info = "Dropbox"
+        elif rtype == "crypt":
+            info = f"Encrypted → {cp.get(section, 'remote', fallback='')}"
         out.append({"name": section, "type": rtype, "info": info})
     return out
 
@@ -515,6 +525,8 @@ def _build_sync_args(
     bwlimit: str = "",
     dry_run: bool = False,
     bisync_resync: bool = False,
+    keep_versions: bool = False,
+    checksum: bool = False,
 ) -> list[str]:
     if mode == "mirror":
         cmd = ["sync", source_spec, dest_spec]
@@ -528,47 +540,148 @@ def _build_sync_args(
     cmd.extend(["--transfers", "4", "--checkers", "8", "--stats", "1s", "--use-json-log", "-v"])
     if dry_run:
         cmd.append("--dry-run")
+    if checksum:
+        cmd.append("--checksum")
+    if keep_versions and mode in ("copy", "mirror") and not dry_run:
+        stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        bdir = f"{dest_spec.rstrip('/')}/_versions/{stamp}"
+        cmd.extend(["--backup-dir", bdir, "--exclude", "_versions/**"])
     cmd.extend(_parse_excludes(excludes))
     if bwlimit and re.match(r"^\d+(\.\d+)?[kKmMgG]?$", bwlimit.strip()):
         cmd.extend(["--bwlimit", bwlimit.strip()])
     return cmd
 
 
-async def _execute_sync_job(
-    job_id: str,
-    profile_id: str | None,
-    profile_name: str,
-    source_spec: str,
-    dest_spec: str,
-    mode: str,
+def _quick_scan_folder_info(source_remote: str, source_path: str) -> tuple[str, list[str], int]:
+    """Return (main_folder_name, top_subfolders, quick_file_count) for batch UI display."""
+    clean = (source_path or "").strip().rstrip("/\\")
+    main_name = os.path.basename(clean) or clean or (source_remote if source_remote != "local" else "/")
+    if source_remote != "local":
+        return main_name, [], 0
+    try:
+        p = Path(source_path)
+        if not p.exists() or not p.is_dir():
+            return main_name, [], 0
+        subs: list[str] = []
+        fcount = 0
+        for item in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+            if item.name.startswith("."):
+                continue
+            if item.is_dir():
+                subs.append(item.name)
+            else:
+                fcount += 1
+            if len(subs) >= 25 and fcount >= 500:
+                break
+        # Quick bounded walk for total file estimate (max 5000 files so it's instant)
+        total_est = 0
+        for _, dirnames, filenames in os.walk(p):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            total_est += len(filenames)
+            if total_est >= 10000:
+                break
+        return main_name, subs[:20], total_est
+    except Exception:
+        return main_name, [], 0
+
+
+async def _send_backup_alert(title: str, status: str, details: str, force: bool = False) -> dict[str, Any]:
+    """Send optional Telegram / Webhook / SMTP Email notifications."""
+    if not force:
+        enabled = _get_setting("alert_enabled", "0") == "1"
+        if not enabled:
+            return {"sent": False, "reason": "disabled"}
+        only_err = _get_setting("alert_only_errors", "0") == "1"
+        if only_err and status == "success":
+            return {"sent": False, "reason": "only_errors_enabled"}
+
+    results: dict[str, Any] = {}
+    icon = "✅" if status == "success" else ("⚠️" if status == "cancelled" else "❌")
+    text = f"{icon} CSI CloudSync — {title}\nStatus: {status.upper()}\nHost: {socket.gethostname()}\n{details}"
+
+    tg_tok = _get_setting("alert_telegram_token", "").strip()
+    tg_chat = _get_setting("alert_telegram_chat", "").strip()
+    if tg_tok and tg_chat:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                r = await client.post(
+                    f"https://api.telegram.org/bot{tg_tok}/sendMessage",
+                    json={"chat_id": tg_chat, "text": text},
+                )
+                results["telegram"] = r.status_code
+        except Exception as exc:
+            results["telegram_error"] = str(exc)
+
+    webhook = _get_setting("alert_webhook_url", "").strip()
+    if webhook and webhook.startswith(("http://", "https://")):
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                r = await client.post(
+                    webhook,
+                    json={"text": text, "content": text, "title": title, "status": status, "details": details},
+                )
+                results["webhook"] = r.status_code
+        except Exception as exc:
+            results["webhook_error"] = str(exc)
+
+    smtp_host = _get_setting("alert_smtp_host", "").strip()
+    smtp_to = _get_setting("alert_smtp_to", "").strip()
+    if smtp_host and smtp_to:
+        try:
+            smtp_port = int(_get_setting("alert_smtp_port", "587") or "587")
+            smtp_user = _get_setting("alert_smtp_user", "").strip()
+            smtp_pass = _get_setting("alert_smtp_pass", "")
+            msg = EmailMessage()
+            msg["Subject"] = f"[CSI CloudSync] {status.upper()}: {title}"
+            msg["From"] = smtp_user or f"cloudsync@{socket.gethostname()}"
+            msg["To"] = smtp_to
+            msg.set_content(text)
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as s:
+                s.ehlo()
+                if s.has_extn("STARTTLS"):
+                    s.starttls()
+                    s.ehlo()
+                if smtp_user and smtp_pass:
+                    s.login(smtp_user, smtp_pass)
+                s.send_message(msg)
+            results["email"] = "sent"
+        except Exception as exc:
+            results["email_error"] = str(exc)
+    return {"sent": bool(results), "results": results}
+
+
+async def _run_single_rclone_into_batch(
+    job: dict[str, Any],
+    batch: dict[str, Any],
+    log_lines: list[str],
     excludes: str,
     bwlimit: str,
-) -> None:
-    started_at = _utc_now()
-    # For twoway bisync, check if first run needs --resync
+    keep_versions: bool,
+    checksum: bool,
+) -> int:
+    source_spec = batch["source_spec"]
+    dest_spec = batch["dest_spec"]
+    mode = batch["mode"]
     bisync_resync = False
+    marker = None
     if mode == "twoway":
         marker = DATA_DIR / f"bisync_{hashlib.sha1(f'{source_spec}|{dest_spec}'.encode()).hexdigest()[:12]}.ok"
         if not marker.exists():
             bisync_resync = True
-    else:
-        marker = None
 
+    batch["phase"] = "scanning"
+    batch["status"] = "running"
     args = _build_sync_args(
-        source_spec, dest_spec, mode, excludes, bwlimit, dry_run=False, bisync_resync=bisync_resync
+        source_spec,
+        dest_spec,
+        mode,
+        excludes,
+        bwlimit,
+        dry_run=False,
+        bisync_resync=bisync_resync,
+        keep_versions=keep_versions,
+        checksum=checksum,
     )
-    job = ACTIVE_JOBS[job_id]
-    job["command_preview"] = f"rclone {args[0]} {source_spec} -> {dest_spec}"
-
-    with _db() as conn:
-        conn.execute(
-            """
-            INSERT INTO run_history (id, profile_id, profile_name, source_spec, dest_spec, mode, status, started_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'running', ?)
-            """,
-            (job_id, profile_id, profile_name, source_spec, dest_spec, mode, started_at),
-        )
-
     proc = await asyncio.create_subprocess_exec(
         RCLONE_BIN,
         *args,
@@ -577,7 +690,21 @@ async def _execute_sync_job(
         env=_rclone_env(),
     )
     job["proc"] = proc
-    log_lines: list[str] = []
+
+    def _recalc_overall() -> None:
+        bs = job["batches"]
+        if not bs:
+            return
+        overall_pct = round(sum(float(x.get("percent", 0.0)) for x in bs) / len(bs), 1)
+        job["percent"] = overall_pct
+        job["bytes_done"] = sum(int(x.get("bytes_done", 0)) for x in bs)
+        job["bytes_total"] = sum(int(x.get("bytes_total", 0)) for x in bs)
+        job["files_done"] = sum(int(x.get("files_done", 0)) for x in bs)
+        job["files_total"] = sum(int(x.get("files_total", 0)) for x in bs)
+        job["scanned_files"] = sum(int(x.get("scanned_files", 0)) for x in bs)
+        job["speed_bps"] = float(batch.get("speed_bps", 0.0))
+        job["eta_sec"] = batch.get("eta_sec")
+        job["errors"] = sum(int(x.get("errors", 0)) for x in bs)
 
     async def _read_stream(stream: asyncio.StreamReader) -> None:
         while True:
@@ -593,46 +720,141 @@ async def _execute_sync_job(
                 if isinstance(stats, dict):
                     total = int(stats.get("totalBytes") or 0)
                     done = int(stats.get("bytes") or 0)
-                    pct = round((done / total) * 100, 1) if total > 0 else (100.0 if done > 0 else 0.0)
-                    job["bytes_done"] = done
-                    job["bytes_total"] = total
-                    job["files_done"] = int(stats.get("transfers") or 0)
-                    job["files_total"] = int(stats.get("totalTransfers") or 0)
-                    job["speed_bps"] = float(stats.get("speed") or 0.0)
-                    job["eta_sec"] = stats.get("eta")
-                    job["percent"] = pct
-                    job["errors"] = int(stats.get("errors") or 0)
+                    checks = int(stats.get("checks") or 0)
+                    total_checks = int(stats.get("totalChecks") or 0)
+                    transfers = int(stats.get("transfers") or 0)
+                    total_transfers = int(stats.get("totalTransfers") or 0)
+                    if total > 0:
+                        pct = round((done / total) * 100, 1)
+                    elif total_transfers > 0:
+                        pct = round((transfers / total_transfers) * 100, 1)
+                    elif total_checks > 0:
+                        pct = round((checks / total_checks) * 100, 1)
+                    else:
+                        pct = 0.0
+                    batch["bytes_done"] = done
+                    batch["bytes_total"] = total
+                    batch["files_done"] = transfers
+                    batch["files_total"] = total_transfers
+                    batch["scanned_files"] = max(checks, batch.get("pre_scan_files", 0) if checks > 0 else checks)
+                    batch["total_checks"] = total_checks
+                    batch["speed_bps"] = float(stats.get("speed") or 0.0)
+                    batch["eta_sec"] = stats.get("eta")
+                    batch["percent"] = pct
+                    batch["errors"] = int(stats.get("errors") or 0)
                     transferring = stats.get("transferring") or []
-                    if transferring and isinstance(transferring, list):
-                        job["current_file"] = str(transferring[0].get("name", ""))
+                    active_list = []
+                    if isinstance(transferring, list):
+                        for t in transferring[:6]:
+                            nm = str(t.get("name", ""))
+                            sz = int(t.get("size") or 0)
+                            bd = int(t.get("bytes") or 0)
+                            fpct = int(t.get("percentage") or (round((bd / sz) * 100) if sz > 0 else 0))
+                            active_list.append({"name": nm, "percent": fpct, "bytes": bd, "size": sz})
+                    batch["active_files"] = active_list
+                    if active_list or transfers > 0:
+                        batch["phase"] = "transferring"
+                        job["current_file"] = active_list[0]["name"] if active_list else batch["main_folder"]
+                    else:
+                        batch["phase"] = "scanning"
+                    _recalc_overall()
                 else:
                     msg = ev.get("msg", "")
                     obj = ev.get("object", "")
                     lvl = ev.get("level", "info").upper()
-                    pretty = f"[{lvl}] {obj + ': ' if obj else ''}{msg}".strip()
+                    if obj and ("Copied" in msg or "Deleted" in msg or "Moved" in msg):
+                        rf = batch.setdefault("recent_files", [])
+                        rf.append({"name": obj, "status": msg[:40]})
+                        batch["recent_files"] = rf[-25:]
+                        # Track discovered subfolder names from cloud/remote paths
+                        if "/" in obj:
+                            top_sub = obj.split("/", 1)[0]
+                            if top_sub and top_sub not in batch["subfolders"] and len(batch["subfolders"]) < 25:
+                                batch["subfolders"].append(top_sub)
+                    pretty = f"[B{batch['index']}:{lvl}] {obj + ': ' if obj else ''}{msg}".strip()
                     if pretty:
                         log_lines.append(pretty)
-                        job["logs"] = log_lines[-80:]
+                        job["logs"] = log_lines[-120:]
             except Exception:
                 log_lines.append(line[:240])
-                job["logs"] = log_lines[-80:]
+                job["logs"] = log_lines[-120:]
 
     assert proc.stdout is not None and proc.stderr is not None
     await asyncio.gather(_read_stream(proc.stdout), _read_stream(proc.stderr))
     rc = await proc.wait()
+    batch["active_files"] = []
+    if job.get("cancelled"):
+        batch["phase"] = "cancelled"
+        batch["status"] = "cancelled"
+        batch["summary"] = "Cancelled"
+    elif rc == 0:
+        batch["phase"] = "completed"
+        batch["status"] = "success"
+        batch["percent"] = 100.0
+        batch["summary"] = f"Copied {batch['files_done']} files ({batch['bytes_done']/(1024*1024):.2f} MiB) • Scanned {batch['scanned_files']}"
+        if marker is not None:
+            marker.write_text(_utc_now(), encoding="utf-8")
+    else:
+        batch["phase"] = "error"
+        batch["status"] = "error"
+        batch["summary"] = f"Failed (exit {rc})"
+    _recalc_overall()
+    return rc
+
+
+async def _execute_batch_job(
+    job_id: str,
+    profile_id: str | None,
+    profile_name: str,
+    items: list[dict[str, Any]],
+    excludes: str,
+    bwlimit: str,
+    keep_versions: bool = False,
+    checksum: bool = False,
+) -> None:
+    started_at = _utc_now()
+    job = ACTIVE_JOBS[job_id]
+    src_summary = items[0]["source_spec"] if len(items) == 1 else f"{len(items)} folders"
+    dst_summary = items[0]["dest_spec"] if len(items) == 1 else items[0]["dest_spec"] + " (+)"
+    mode_summary = items[0]["mode"] if items else "copy"
+
+    with _db() as conn:
+        conn.execute(
+            """
+            INSERT INTO run_history (id, profile_id, profile_name, source_spec, dest_spec, mode, status, started_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'running', ?)
+            """,
+            (job_id, profile_id, profile_name, src_summary, dst_summary, mode_summary, started_at),
+        )
+
+    log_lines: list[str] = []
+    any_error = False
+    for idx, batch in enumerate(job["batches"]):
+        if job.get("cancelled"):
+            batch["phase"] = "cancelled"
+            batch["status"] = "cancelled"
+            continue
+        job["current_batch_index"] = idx + 1
+        rc = await _run_single_rclone_into_batch(
+            job, batch, log_lines, excludes, bwlimit, keep_versions, checksum
+        )
+        if rc != 0 and not job.get("cancelled"):
+            any_error = True
 
     if job.get("cancelled"):
         final_status = "cancelled"
         summary = "Cancelled by user"
-    elif rc == 0:
+    elif not any_error:
         final_status = "success"
         job["percent"] = 100.0
-        summary = f"Synced {job['files_done']} files ({job['bytes_done'] / (1024*1024):.2f} MiB)"
-        if marker is not None:
-            marker.write_text(_utc_now(), encoding="utf-8")
+        summary = (
+            f"Completed {len(job['batches'])} batch(es): "
+            f"{job['files_done']} files ({job['bytes_done'] / (1024*1024):.2f} MiB), "
+            f"{job['scanned_files']} scanned"
+        )
     else:
         final_status = "error"
-        last_err = next((l for l in reversed(log_lines) if "[ERROR]" in l or "Failed" in l), f"Exit code {rc}")
+        last_err = next((l for l in reversed(log_lines) if "ERROR" in l or "Failed" in l), "One or more batches failed")
         summary = last_err[:240]
 
     finished_at = _utc_now()
@@ -654,7 +876,7 @@ async def _execute_sync_job(
                 int(job.get("bytes_done", 0)),
                 int(job.get("files_done", 0)),
                 summary,
-                "\n".join(log_lines[-40:]),
+                "\n".join(log_lines[-80:]),
                 job_id,
             ),
         )
@@ -663,6 +885,85 @@ async def _execute_sync_job(
                 "UPDATE sync_profiles SET last_run_at = ?, last_status = ? WHERE id = ?",
                 (finished_at, final_status, profile_id),
             )
+    try:
+        await _send_backup_alert(profile_name, final_status, f"{src_summary} -> {dst_summary}\n{summary}")
+    except Exception:
+        pass
+
+
+def _start_batch_sync_task(
+    profile_id: str | None,
+    profile_name: str,
+    raw_items: list[dict[str, Any]],
+    excludes: str = "",
+    bwlimit: str = "",
+    keep_versions: bool = False,
+    checksum: bool = False,
+) -> dict[str, Any]:
+    job_id = f"sync_{uuid.uuid4().hex[:10]}"
+    batches: list[dict[str, Any]] = []
+    for i, it in enumerate(raw_items, 1):
+        main_folder, subs, pre_files = _quick_scan_folder_info(it["source_remote"], it["source_path"])
+        batches.append({
+            "index": i,
+            "main_folder": main_folder,
+            "source_remote": it["source_remote"],
+            "source_path": it["source_path"],
+            "dest_remote": it["dest_remote"],
+            "dest_path": it["dest_path"],
+            "source_spec": it["source_spec"],
+            "dest_spec": it["dest_spec"],
+            "mode": it["mode"],
+            "subfolders": subs,
+            "pre_scan_files": pre_files,
+            "scanned_files": pre_files,
+            "total_checks": pre_files,
+            "files_done": 0,
+            "files_total": 0,
+            "bytes_done": 0,
+            "bytes_total": 0,
+            "percent": 0.0,
+            "speed_bps": 0.0,
+            "eta_sec": None,
+            "errors": 0,
+            "phase": "queued",
+            "status": "queued",
+            "active_files": [],
+            "recent_files": [],
+            "summary": "Waiting in queue...",
+        })
+
+    ACTIVE_JOBS[job_id] = {
+        "job_id": job_id,
+        "profile_id": profile_id,
+        "profile_name": profile_name,
+        "source_spec": batches[0]["source_spec"] if len(batches) == 1 else f"{len(batches)} folders",
+        "dest_spec": batches[0]["dest_spec"] if len(batches) == 1 else batches[0]["dest_spec"] + " (+)",
+        "mode": batches[0]["mode"] if batches else "copy",
+        "status": "running",
+        "started_at": _utc_now(),
+        "finished_at": None,
+        "percent": 0.0,
+        "bytes_done": 0,
+        "bytes_total": 0,
+        "files_done": 0,
+        "files_total": 0,
+        "scanned_files": sum(b["pre_scan_files"] for b in batches),
+        "speed_bps": 0.0,
+        "eta_sec": None,
+        "errors": 0,
+        "current_file": "",
+        "current_batch_index": 1,
+        "total_batches": len(batches),
+        "batches": batches,
+        "summary": "Starting...",
+        "logs": [],
+        "cancelled": False,
+    }
+    asyncio.create_task(
+        _execute_batch_job(job_id, profile_id, profile_name, batches, excludes, bwlimit, keep_versions, checksum)
+    )
+    return {k: v for k, v in ACTIVE_JOBS[job_id].items() if k != "proc"}
 
 
 def _start_sync_task(
@@ -673,35 +974,30 @@ def _start_sync_task(
     mode: str,
     excludes: str,
     bwlimit: str,
+    source_remote: str = "local",
+    source_path: str = "",
+    dest_remote: str = "local",
+    dest_path: str = "",
+    keep_versions: bool = False,
+    checksum: bool = False,
 ) -> dict[str, Any]:
-    job_id = f"sync_{uuid.uuid4().hex[:10]}"
-    ACTIVE_JOBS[job_id] = {
-        "job_id": job_id,
-        "profile_id": profile_id,
-        "profile_name": profile_name,
-        "source_spec": source_spec,
-        "dest_spec": dest_spec,
-        "mode": mode,
-        "status": "running",
-        "started_at": _utc_now(),
-        "finished_at": None,
-        "percent": 0.0,
-        "bytes_done": 0,
-        "bytes_total": 0,
-        "files_done": 0,
-        "files_total": 0,
-        "speed_bps": 0.0,
-        "eta_sec": None,
-        "errors": 0,
-        "current_file": "",
-        "summary": "Starting...",
-        "logs": [],
-        "cancelled": False,
-    }
-    asyncio.create_task(
-        _execute_sync_job(job_id, profile_id, profile_name, source_spec, dest_spec, mode, excludes, bwlimit)
+    return _start_batch_sync_task(
+        profile_id=profile_id,
+        profile_name=profile_name,
+        raw_items=[{
+            "source_remote": source_remote,
+            "source_path": source_path or source_spec,
+            "dest_remote": dest_remote,
+            "dest_path": dest_path or dest_spec,
+            "source_spec": source_spec,
+            "dest_spec": dest_spec,
+            "mode": mode,
+        }],
+        excludes=excludes,
+        bwlimit=bwlimit,
+        keep_versions=keep_versions,
+        checksum=checksum,
     )
-    return {k: v for k, v in ACTIVE_JOBS[job_id].items() if k != "proc"}
 
 
 # ---------- Background Scheduler ----------
@@ -732,6 +1028,33 @@ def _schedule_due(schedule: str, last_run_iso: str | None) -> bool:
     return False
 
 
+_WATCH_SIGNATURES: dict[str, tuple[int, float]] = {}
+
+
+def _local_folder_signature(path_str: str) -> tuple[int, float] | None:
+    try:
+        p = Path(path_str)
+        if not p.exists() or not p.is_dir():
+            return None
+        count = 0
+        max_mt = p.stat().st_mtime
+        for root, dirs, files in os.walk(p):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for fn in files:
+                count += 1
+                try:
+                    mt = os.path.getmtime(os.path.join(root, fn))
+                    if mt > max_mt:
+                        max_mt = mt
+                except OSError:
+                    pass
+                if count >= 5000:
+                    return (count, max_mt)
+        return (count, max_mt)
+    except Exception:
+        return None
+
+
 async def _scheduler_loop() -> None:
     while True:
         try:
@@ -748,18 +1071,42 @@ async def _scheduler_loop() -> None:
                 pid = r["id"]
                 if pid in running_profiles:
                     continue
-                if _schedule_due(r["schedule"], r["last_run_at"]):
+                should_run = False
+                if r["schedule"] == "realtime":
+                    if r["source_remote"] == "local":
+                        sig = _local_folder_signature(r["source_path"])
+                        if sig is not None:
+                            prev = _WATCH_SIGNATURES.get(pid)
+                            _WATCH_SIGNATURES[pid] = sig
+                            if prev is not None and prev != sig:
+                                should_run = True
+                elif _schedule_due(r["schedule"], r["last_run_at"]):
+                    should_run = True
+
+                if should_run:
                     try:
                         src = _build_spec(r["source_remote"], r["source_path"])
                         dst = _build_spec(r["dest_remote"], r["dest_path"])
                         _start_sync_task(
-                            pid, r["name"], src, dst, r["mode"], r["excludes"], r["bwlimit"]
+                            pid,
+                            r["name"],
+                            src,
+                            dst,
+                            r["mode"],
+                            r["excludes"],
+                            r["bwlimit"],
+                            source_remote=r["source_remote"],
+                            source_path=r["source_path"],
+                            dest_remote=r["dest_remote"],
+                            dest_path=r["dest_path"],
+                            keep_versions=bool(r["keep_versions"]),
+                            checksum=bool(r["checksum"]),
                         )
                     except Exception:
                         pass
         except Exception:
             pass
-        await asyncio.sleep(30)
+        await asyncio.sleep(15)
 
 
 @asynccontextmanager
@@ -800,6 +1147,7 @@ class RemoteCreateRequest(BaseModel):
     port: str = ""
     user: str = ""
     password: str = ""
+    key_pem: str = ""
     url: str = ""
     vendor: str = "nextcloud"
     domain: str = ""
@@ -808,6 +1156,27 @@ class RemoteCreateRequest(BaseModel):
     secret_access_key: str = ""
     region: str = ""
     endpoint: str = ""
+
+
+class CryptCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=40)
+    base_remote: str = Field(..., min_length=2, max_length=40)
+    base_folder: str = "EncryptedVault"
+    password: str = Field(..., min_length=6)
+    password2: str = ""
+
+
+class AlertConfigRequest(BaseModel):
+    enabled: bool = False
+    only_errors: bool = False
+    telegram_token: str = ""
+    telegram_chat: str = ""
+    webhook_url: str = ""
+    smtp_host: str = ""
+    smtp_port: str = "587"
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_to: str = ""
 
 
 class BrowseRequest(BaseModel):
@@ -829,8 +1198,27 @@ class SyncPairRequest(BaseModel):
     mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
     excludes: str = ""
     bwlimit: str = ""
+    keep_versions: bool = False
+    checksum: bool = False
     profile_id: str | None = None
     profile_name: str = "Quick Sync"
+
+
+class BatchPairItem(BaseModel):
+    source_remote: str
+    source_path: str
+    dest_remote: str
+    dest_path: str
+    mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
+
+
+class BatchRunRequest(BaseModel):
+    batch_name: str = "Multi-Folder Batch Backup"
+    items: list[BatchPairItem] = Field(..., min_length=1, max_length=30)
+    excludes: str = ""
+    bwlimit: str = ""
+    keep_versions: bool = False
+    checksum: bool = False
 
 
 class ProfileCreateRequest(BaseModel):
@@ -843,7 +1231,9 @@ class ProfileCreateRequest(BaseModel):
     mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
     excludes: str = ""
     bwlimit: str = ""
-    schedule: str = Field(default="manual", pattern="^(manual|hourly|every_6h|daily_02:00|weekly_sun_03:00)$")
+    keep_versions: bool = False
+    checksum: bool = False
+    schedule: str = Field(default="manual", pattern="^(manual|realtime|hourly|every_6h|daily_02:00|weekly_sun_03:00)$")
     enabled: bool = True
 
 
@@ -898,7 +1288,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.3.0",
+        "version": "1.4.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -927,7 +1317,17 @@ async def create_remote(req: RemoteCreateRequest) -> dict[str, Any]:
         if not req.host or not req.user:
             raise HTTPException(status_code=400, detail="Host and username required for SFTP")
         args.extend([f"host={req.host.strip()}", f"user={req.user.strip()}", f"port={req.port.strip() or '22'}"])
-        if req.password:
+        if req.key_pem and req.key_pem.strip():
+            key_dir = DATA_DIR / "keys"
+            key_dir.mkdir(parents=True, exist_ok=True)
+            kfile = key_dir / f"{name}.pem"
+            kfile.write_text(req.key_pem.strip() + "\n", encoding="utf-8")
+            try:
+                os.chmod(kfile, 0o600)
+            except Exception:
+                pass
+            args.append(f"key_file={kfile}")
+        elif req.password:
             args.append(f"pass={req.password}")
     elif req.type == "ftp":
         if not req.host or not req.user:
@@ -1066,6 +1466,56 @@ async def test_remote(name: str) -> dict[str, Any]:
     return {"status": "ok", "top_level_items": len(items), "sample": items[:8]}
 
 
+@app.post("/api/remotes/crypt", dependencies=[Depends(require_auth)])
+async def create_crypt_remote(req: CryptCreateRequest) -> dict[str, Any]:
+    name = req.name.strip()
+    if not VALID_REMOTE_NAME.match(name):
+        raise HTTPException(status_code=400, detail="Invalid vault name (2-40 chars: letters, numbers, _, -)")
+    remotes = {r["name"] for r in _list_rclone_remotes()}
+    if req.base_remote not in remotes:
+        raise HTTPException(status_code=404, detail=f"Base cloud account '{req.base_remote}' not found")
+    folder = req.base_folder.strip().strip("/") or "EncryptedVault"
+    remote_target = f"{req.base_remote}:{folder}"
+    args = [
+        "config", "create", name, "crypt",
+        f"remote={remote_target}",
+        f"password={req.password}",
+        "filename_encryption=standard",
+        "directory_name_encryption=true",
+        "--non-interactive",
+    ]
+    if req.password2.strip():
+        args.append(f"password2={req.password2.strip()}")
+    rc, _, err = await _run_rclone_cmd(args, timeout=20)
+    if rc != 0:
+        raise HTTPException(status_code=400, detail=f"Failed to create encrypted vault: {err[:280]}")
+    return {"status": "ok", "name": name, "remote": remote_target, "remotes": _list_rclone_remotes()}
+
+
+@app.get("/api/remotes/{name}/about", dependencies=[Depends(require_auth)])
+async def remote_about(name: str, path: str = "") -> dict[str, Any]:
+    if name == "local":
+        target = _is_allowed_local(path) if path and path != "/" else ALLOWED_LOCAL_ROOTS[0]
+        du = shutil.disk_usage(str(target))
+        pct = round((du.used / du.total) * 100, 1) if du.total > 0 else 0.0
+        return {"status": "ok", "total": du.total, "used": du.used, "free": du.free, "percent": pct}
+    remotes = {r["name"] for r in _list_rclone_remotes()}
+    if name not in remotes:
+        raise HTTPException(status_code=404, detail="Account not found")
+    rc, out, err = await _run_rclone_cmd(["about", f"{name}:", "--json"], timeout=20)
+    if rc != 0:
+        return {"status": "unsupported", "detail": (err or "Quota not supported by this provider")[:180]}
+    try:
+        d = json.loads(out or "{}")
+        total = int(d.get("total") or 0)
+        used = int(d.get("used") or 0)
+        free = int(d.get("free") or max(0, total - used))
+        pct = round((used / total) * 100, 1) if total > 0 else 0.0
+        return {"status": "ok", "total": total, "used": used, "free": free, "percent": pct}
+    except Exception as exc:
+        return {"status": "unsupported", "detail": str(exc)}
+
+
 @app.delete("/api/remotes/{name}", dependencies=[Depends(require_auth)])
 async def delete_remote(name: str) -> dict[str, Any]:
     rc, _, err = await _run_rclone_cmd(["config", "delete", name], timeout=15)
@@ -1162,6 +1612,42 @@ async def create_folder(req: MkdirRequest) -> dict[str, Any]:
     return {"status": "ok", "path": req.path}
 
 
+@app.get("/api/download", dependencies=[Depends(require_auth)])
+async def download_single_file(remote: str, path: str):
+    """1-click single-file download / restore from Local or any connected Cloud/Remote."""
+    rem = (remote or "local").strip()
+    if rem == "local":
+        target = _is_allowed_local(path)
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        return FileResponse(path=str(target), filename=target.name)
+
+    spec = _build_spec(rem, path)
+    fname = os.path.basename(path.strip().rstrip("/")) or "download.bin"
+
+    async def _stream_rclone_cat():
+        proc = await asyncio.create_subprocess_exec(
+            RCLONE_BIN, "cat", spec,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_rclone_env(),
+        )
+        assert proc.stdout is not None
+        try:
+            while True:
+                chunk = await proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+
+    headers = {"Content-Disposition": f'attachment; filename="{fname}"'}
+    return StreamingResponse(_stream_rclone_cat(), media_type="application/octet-stream", headers=headers)
+
+
 # ---------- Dual-Pane Compare & Run ----------
 
 @app.post("/api/compare", dependencies=[Depends(require_auth)])
@@ -1169,7 +1655,7 @@ async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:
     src = _build_spec(req.source_remote, req.source_path)
     dst = _build_spec(req.dest_remote, req.dest_path)
     dry_mode = "copy" if req.mode == "twoway" else req.mode
-    args = _build_sync_args(src, dst, dry_mode, req.excludes, req.bwlimit, dry_run=True)
+    args = _build_sync_args(src, dst, dry_mode, req.excludes, req.bwlimit, dry_run=True, checksum=req.checksum)
     rc, out, err = await _run_rclone_cmd(args, timeout=90)
     changes: list[dict[str, Any]] = []
     for line in (out + "\n" + err).splitlines():
@@ -1201,7 +1687,46 @@ async def run_sync(req: SyncPairRequest) -> dict[str, Any]:
     src = _build_spec(req.source_remote, req.source_path)
     dst = _build_spec(req.dest_remote, req.dest_path)
     job = _start_sync_task(
-        req.profile_id, req.profile_name, src, dst, req.mode, req.excludes, req.bwlimit
+        req.profile_id,
+        req.profile_name,
+        src,
+        dst,
+        req.mode,
+        req.excludes,
+        req.bwlimit,
+        source_remote=req.source_remote,
+        source_path=req.source_path,
+        dest_remote=req.dest_remote,
+        dest_path=req.dest_path,
+        keep_versions=req.keep_versions,
+        checksum=req.checksum,
+    )
+    return {"status": "started", "job": job}
+
+
+@app.post("/api/jobs/batch", dependencies=[Depends(require_auth)])
+async def run_batch_sync(req: BatchRunRequest) -> dict[str, Any]:
+    resolved_items = []
+    for it in req.items:
+        src = _build_spec(it.source_remote, it.source_path)
+        dst = _build_spec(it.dest_remote, it.dest_path)
+        resolved_items.append({
+            "source_remote": it.source_remote,
+            "source_path": it.source_path,
+            "dest_remote": it.dest_remote,
+            "dest_path": it.dest_path,
+            "source_spec": src,
+            "dest_spec": dst,
+            "mode": it.mode,
+        })
+    job = _start_batch_sync_task(
+        profile_id=None,
+        profile_name=req.batch_name.strip() or "Multi-Folder Batch",
+        raw_items=resolved_items,
+        excludes=req.excludes,
+        bwlimit=req.bwlimit,
+        keep_versions=req.keep_versions,
+        checksum=req.checksum,
     )
     return {"status": "started", "job": job}
 
@@ -1233,8 +1758,17 @@ async def stop_job(job_id: str) -> dict[str, Any]:
 @app.get("/api/history", dependencies=[Depends(require_auth)])
 async def get_history() -> dict[str, Any]:
     with _db() as conn:
-        rows = conn.execute("SELECT * FROM run_history ORDER BY started_at DESC LIMIT 30").fetchall()
+        rows = conn.execute("SELECT * FROM run_history ORDER BY started_at DESC LIMIT 40").fetchall()
     return {"status": "ok", "history": [dict(r) for r in rows]}
+
+
+@app.get("/api/history/{job_id}", dependencies=[Depends(require_auth)])
+async def get_history_item(job_id: str) -> dict[str, Any]:
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM run_history WHERE id = ?", (job_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Run log not found")
+    return {"status": "ok", "item": dict(row)}
 
 
 # ---------- Saved Sync Profiles ----------
@@ -1246,9 +1780,59 @@ async def list_profiles() -> dict[str, Any]:
     return {"status": "ok", "profiles": [dict(r) for r in rows]}
 
 
+@app.get("/api/profiles/export", dependencies=[Depends(require_auth)])
+async def export_profiles() -> dict[str, Any]:
+    with _db() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
+    return {"exported_at": _utc_now(), "version": "1.4.0", "profiles": rows}
+
+
+@app.post("/api/profiles/import", dependencies=[Depends(require_auth)])
+async def import_profiles(payload: dict[str, Any]) -> dict[str, Any]:
+    items = payload.get("profiles") or []
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="Expected JSON with 'profiles' list")
+    imported = 0
+    now = _utc_now()
+    with _db() as conn:
+        for p in items:
+            if not isinstance(p, dict) or not p.get("name"):
+                continue
+            pid = str(p.get("id") or f"prof_{uuid.uuid4().hex[:8]}")
+            conn.execute(
+                """
+                INSERT INTO sync_profiles
+                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, bwlimit, schedule, enabled, keep_versions, checksum, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name, source_remote=excluded.source_remote, source_path=excluded.source_path,
+                    dest_remote=excluded.dest_remote, dest_path=excluded.dest_path, mode=excluded.mode,
+                    excludes=excluded.excludes, bwlimit=excluded.bwlimit, schedule=excluded.schedule,
+                    enabled=excluded.enabled, keep_versions=excluded.keep_versions, checksum=excluded.checksum
+                """,
+                (
+                    pid,
+                    str(p.get("name", "Imported Job"))[:80],
+                    str(p.get("source_remote", "local")),
+                    str(p.get("source_path", "/")),
+                    str(p.get("dest_remote", "local")),
+                    str(p.get("dest_path", "/")),
+                    str(p.get("mode", "copy")),
+                    str(p.get("excludes", "")),
+                    str(p.get("bwlimit", "")),
+                    str(p.get("schedule", "manual")),
+                    1 if p.get("enabled", True) else 0,
+                    1 if p.get("keep_versions", False) else 0,
+                    1 if p.get("checksum", False) else 0,
+                    now,
+                ),
+            )
+            imported += 1
+    return {"status": "ok", "imported": imported}
+
+
 @app.post("/api/profiles", dependencies=[Depends(require_auth)])
 async def save_profile(req: ProfileCreateRequest) -> dict[str, Any]:
-    # Validate specs exist
     _build_spec(req.source_remote, req.source_path)
     _build_spec(req.dest_remote, req.dest_path)
     pid = req.id or f"prof_{uuid.uuid4().hex[:8]}"
@@ -1260,29 +1844,42 @@ async def save_profile(req: ProfileCreateRequest) -> dict[str, Any]:
                 """
                 UPDATE sync_profiles
                 SET name=?, source_remote=?, source_path=?, dest_remote=?, dest_path=?,
-                    mode=?, excludes=?, bwlimit=?, schedule=?, enabled=?
+                    mode=?, excludes=?, bwlimit=?, schedule=?, enabled=?, keep_versions=?, checksum=?
                 WHERE id=?
                 """,
                 (
                     req.name.strip(), req.source_remote, req.source_path,
                     req.dest_remote, req.dest_path, req.mode, req.excludes,
-                    req.bwlimit, req.schedule, 1 if req.enabled else 0, pid,
+                    req.bwlimit, req.schedule, 1 if req.enabled else 0,
+                    1 if req.keep_versions else 0, 1 if req.checksum else 0, pid,
                 ),
             )
         else:
             conn.execute(
                 """
                 INSERT INTO sync_profiles
-                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, bwlimit, schedule, enabled, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, bwlimit, schedule, enabled, keep_versions, checksum, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid, req.name.strip(), req.source_remote, req.source_path,
                     req.dest_remote, req.dest_path, req.mode, req.excludes,
-                    req.bwlimit, req.schedule, 1 if req.enabled else 0, now,
+                    req.bwlimit, req.schedule, 1 if req.enabled else 0,
+                    1 if req.keep_versions else 0, 1 if req.checksum else 0, now,
                 ),
             )
     return {"status": "ok", "id": pid}
+
+
+@app.post("/api/profiles/{pid}/toggle", dependencies=[Depends(require_auth)])
+async def toggle_profile(pid: str) -> dict[str, Any]:
+    with _db() as conn:
+        row = conn.execute("SELECT enabled FROM sync_profiles WHERE id = ?", (pid,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        new_val = 0 if int(row["enabled"]) else 1
+        conn.execute("UPDATE sync_profiles SET enabled = ? WHERE id = ?", (new_val, pid))
+    return {"status": "ok", "id": pid, "enabled": bool(new_val)}
 
 
 @app.post("/api/profiles/{pid}/run", dependencies=[Depends(require_auth)])
@@ -1293,7 +1890,21 @@ async def run_profile(pid: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Profile not found")
     src = _build_spec(r["source_remote"], r["source_path"])
     dst = _build_spec(r["dest_remote"], r["dest_path"])
-    job = _start_sync_task(pid, r["name"], src, dst, r["mode"], r["excludes"], r["bwlimit"])
+    job = _start_sync_task(
+        pid,
+        r["name"],
+        src,
+        dst,
+        r["mode"],
+        r["excludes"],
+        r["bwlimit"],
+        source_remote=r["source_remote"],
+        source_path=r["source_path"],
+        dest_remote=r["dest_remote"],
+        dest_path=r["dest_path"],
+        keep_versions=bool(r["keep_versions"]),
+        checksum=bool(r["checksum"]),
+    )
     return {"status": "started", "job": job}
 
 
@@ -1302,6 +1913,47 @@ async def delete_profile(pid: str) -> dict[str, Any]:
     with _db() as conn:
         conn.execute("DELETE FROM sync_profiles WHERE id = ?", (pid,))
     return {"status": "ok"}
+
+
+# ---------- Notifications / Alerts ----------
+
+@app.get("/api/alerts/config", dependencies=[Depends(require_auth)])
+async def get_alerts_config() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "enabled": _get_setting("alert_enabled", "0") == "1",
+        "only_errors": _get_setting("alert_only_errors", "0") == "1",
+        "telegram_token": _get_setting("alert_telegram_token", ""),
+        "telegram_chat": _get_setting("alert_telegram_chat", ""),
+        "webhook_url": _get_setting("alert_webhook_url", ""),
+        "smtp_host": _get_setting("alert_smtp_host", ""),
+        "smtp_port": _get_setting("alert_smtp_port", "587"),
+        "smtp_user": _get_setting("alert_smtp_user", ""),
+        "has_smtp_pass": bool(_get_setting("alert_smtp_pass", "")),
+        "smtp_to": _get_setting("alert_smtp_to", ""),
+    }
+
+
+@app.post("/api/alerts/config", dependencies=[Depends(require_auth)])
+async def save_alerts_config(req: AlertConfigRequest) -> dict[str, Any]:
+    _set_setting("alert_enabled", "1" if req.enabled else "0")
+    _set_setting("alert_only_errors", "1" if req.only_errors else "0")
+    _set_setting("alert_telegram_token", req.telegram_token.strip())
+    _set_setting("alert_telegram_chat", req.telegram_chat.strip())
+    _set_setting("alert_webhook_url", req.webhook_url.strip())
+    _set_setting("alert_smtp_host", req.smtp_host.strip())
+    _set_setting("alert_smtp_port", req.smtp_port.strip() or "587")
+    _set_setting("alert_smtp_user", req.smtp_user.strip())
+    if req.smtp_pass != "__UNCHANGED__":
+        _set_setting("alert_smtp_pass", req.smtp_pass)
+    _set_setting("alert_smtp_to", req.smtp_to.strip())
+    return {"status": "ok"}
+
+
+@app.post("/api/alerts/test", dependencies=[Depends(require_auth)])
+async def test_alerts() -> dict[str, Any]:
+    res = await _send_backup_alert("Test Notification", "success", "CSI CloudSync alerts are working!", force=True)
+    return {"status": "ok", **res}
 
 
 # ---------- Live OS Image Backup (External UrBackup Server HTTP API Bridge) ----------

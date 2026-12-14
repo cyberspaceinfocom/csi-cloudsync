@@ -40,7 +40,7 @@
       background: linear-gradient(135deg, var(--green), var(--blue));
       display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #fff;
     }
-    .brand h1 { margin: 0; font-size: 18px; }
+    .brand h1 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
     .brand small { color: var(--muted); display: block; font-size: 12px; }
     .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .pill {
@@ -48,7 +48,7 @@
       background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
     }
     .pill b { color: var(--text); }
-    .wrap { max-width: 1320px; margin: 20px auto; padding: 0 18px 40px; }
+    .wrap { max-width: 1340px; margin: 20px auto; padding: 0 18px 40px; }
     .btn {
       border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
       padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
@@ -59,6 +59,7 @@
     .btn-primary { background: var(--blue); border-color: var(--blue-d); color: #fff; }
     .btn-green { background: var(--green); border-color: var(--green-d); color: #04130d; }
     .btn-amber { background: var(--amber); border-color: #d97706; color: #1a1102; }
+    .btn-purple { background: var(--purple); border-color: #7c3aed; color: #fff; }
     .btn-red { background: var(--red); border-color: #dc2626; color: #fff; }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
     .card {
@@ -97,15 +98,24 @@
     input, select, textarea {
       width: 100%; background: var(--bg); color: var(--text);
       border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-size: 13px;
+      font-family: inherit;
     }
-    input:focus, select:focus { outline: none; border-color: var(--blue); }
+    input[type="checkbox"] { width: auto; padding: 0; accent-color: var(--green); }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); }
     .row { display: flex; gap: 8px; align-items: center; }
+    .chk-row {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text);
+      background: var(--panel-2); border: 1px solid var(--border); padding: 6px 10px;
+      border-radius: 8px; cursor: pointer; user-select: none; margin: 0;
+    }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip {
       font-size: 11px; padding: 4px 8px; border-radius: 999px; cursor: pointer;
       background: var(--bg); border: 1px solid var(--border); color: var(--muted);
     }
     .chip:hover { border-color: var(--blue); color: var(--text); }
+    .chip-static { cursor: default; }
+    .chip-static:hover { border-color: var(--border); color: var(--muted); }
     .mode-grid {
       display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0;
     }
@@ -127,16 +137,50 @@
       height: 14px; background: var(--bg); border-radius: 999px; overflow: hidden;
       border: 1px solid var(--border); margin: 8px 0;
     }
+    .progress-bar-sm { height: 8px; margin: 5px 0; }
     .progress-bar-fill {
       height: 100%; background: linear-gradient(90deg, var(--blue), var(--green));
-      width: 0%; transition: width .4s ease;
+      width: 0%; transition: width .35s ease;
+    }
+    .batch-queue-box {
+      margin-top: 14px; padding: 14px; border-radius: 12px;
+      background: rgba(139,92,246,.08); border: 1px solid rgba(139,92,246,.45);
+    }
+    .batch-queue-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 10px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; margin-top: 6px; font-size: 12px; flex-wrap: wrap;
+    }
+    .batch-card {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px; margin-bottom: 10px;
+    }
+    .batch-card.active-batch { border-color: var(--blue); box-shadow: 0 0 0 1px rgba(59,130,246,.35); }
+    .batch-card.done-batch { border-color: rgba(16,185,129,.45); }
+    .batch-card.err-batch { border-color: rgba(239,68,68,.55); }
+    .batch-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .stat-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 8px; margin: 10px 0 12px;
+    }
+    .stat-box {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 11px;
+    }
+    .stat-box small { display: block; color: var(--muted); font-size: 11px; }
+    .stat-box b { font-size: 15px; color: var(--text); }
+    .active-file-row {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 9px; margin-top: 6px; font-size: 12px;
     }
     .log-box {
       background: #070d18; border: 1px solid var(--border); border-radius: 8px;
       padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px; max-height: 210px; overflow: auto; white-space: pre-wrap; color: #cbd5e1;
+      font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; color: #cbd5e1;
     }
-    .accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+    .accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
     .acc-card {
       background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
       padding: 12px; display: flex; flex-direction: column; gap: 6px;
@@ -152,7 +196,8 @@
     .tag-err { background: rgba(239,68,68,.18); color: #fca5a5; }
     .tag-run { background: rgba(59,130,246,.2); color: #93c5fd; }
     .tag-warn { background: rgba(245,158,11,.2); color: #fcd34d; }
-    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tag-purple { background: rgba(139,92,246,.22); color: #c4b5fd; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
     .tab {
       padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
       background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
@@ -165,15 +210,16 @@
     .modal-bg.open { display: flex; }
     .modal {
       background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-      width: 100%; max-width: 640px; max-height: 88vh; overflow: auto; padding: 20px;
+      width: 100%; max-width: 680px; max-height: 88vh; overflow: auto; padding: 20px;
     }
     .folder-list {
-      max-height: 300px; overflow: auto; border: 1px solid var(--border);
+      max-height: 320px; overflow: auto; border: 1px solid var(--border);
       border-radius: 8px; background: var(--bg); margin: 10px 0;
     }
     .folder-item {
       padding: 9px 12px; border-bottom: 1px solid rgba(37,54,87,.5);
       display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: 13px;
+      gap: 8px;
     }
     .folder-item:hover { background: var(--panel-2); }
     .login-screen {
@@ -188,7 +234,7 @@
     .toast {
       position: fixed; bottom: 18px; right: 18px; background: var(--panel-2);
       border: 1px solid var(--blue); color: var(--text); padding: 10px 16px;
-      border-radius: 10px; font-size: 13px; z-index: 200; display: none;
+      border-radius: 10px; font-size: 13px; z-index: 200; display: none; max-width: 420px;
     }
   </style>
 </head>
@@ -221,13 +267,14 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync</h1>
-        <small>Dual-Pane Visual Sync • OneDrive, Google Drive, LAN/VPN/Remote PCs, Nextcloud &amp; S3</small>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.4.0</span></h1>
+        <small>Dual-Pane Visual Sync • Multi-Batch Progress • Encrypted Vaults • OneDrive, GDrive, LAN/VPN &amp; S3</small>
       </div>
     </div>
     <div class="top-actions">
-      <span class="pill" id="rcloneVerPill">rclone: <b>loading...</b></span>
+      <span class="pill" id="rcloneVerPill">Engine: <b>loading...</b></span>
       <span class="pill">Accounts: <b id="accCount">0</b></span>
+      <button class="btn btn-sm" onclick="openAlertsModal()">🔔 Alerts</button>
       <button class="btn btn-primary" onclick="openAccountModal()">+ Connect Account / Cloud / PC</button>
       <button class="btn btn-sm" id="logoutBtn" style="display:none;" onclick="doLogout()">Logout</button>
     </div>
@@ -245,7 +292,7 @@
     <div class="card">
       <div class="card-title">
         <span>⚡ Quick Backup &amp; Sync (Dual-Pane Visual Workspace)</span>
-        <span style="font-size:12px; color:var(--muted);">Select Left (Source) &amp; Right (Destination) → Compare or Start Backup</span>
+        <span style="font-size:12px; color:var(--muted);">Select Left (Source) &amp; Right (Destination) → Compare, Start Backup, or Add to Multi-Folder Batch</span>
       </div>
 
       <div class="dual-pane">
@@ -271,7 +318,7 @@
 
         <!-- CENTER SWAP -->
         <div class="swap-col">
-          <button class="swap-btn" title="Swap Left & Right" onclick="swapSides()">⇄</button>
+          <button class="swap-btn" title="Swap Left &amp; Right" onclick="swapSides()">⇄</button>
         </div>
 
         <!-- RIGHT PANE (DESTINATION) -->
@@ -325,6 +372,7 @@
           <label>Auto Schedule (when saving job)</label>
           <select id="scheduleInput">
             <option value="manual">Manual Only</option>
+            <option value="realtime">⚡ Real-Time Watch (Auto-Sync on Change)</option>
             <option value="hourly">Every Hour</option>
             <option value="every_6h">Every 6 Hours</option>
             <option value="daily_02:00">Daily at 02:00 AM</option>
@@ -333,19 +381,45 @@
         </div>
       </div>
 
+      <!-- ENTERPRISE PROTECTION TOGGLES -->
+      <div class="row" style="margin-top:10px; flex-wrap:wrap;">
+        <label class="chk-row" title="Moves overwritten or deleted destination files into _versions/YYYY-MM-DD_HHMMSS instead of permanently deleting them">
+          <input type="checkbox" id="keepVersionsChk" />
+          ♻️ Keep Old Versions (Safe Recycle Bin <code>_versions/</code>)
+        </label>
+        <label class="chk-row" title="Compares file hash checksums instead of only modified timestamp and size">
+          <input type="checkbox" id="checksumChk" />
+          ✓ Verify Checksum (Hash Integrity)
+        </label>
+      </div>
+
       <div class="action-bar">
         <div class="row" style="flex-wrap:wrap;">
           <button class="btn btn-amber" id="compareBtn" onclick="runCompare()">🔍 Compare (Preview)</button>
           <button class="btn btn-green" id="startBtn" onclick="startSync()">▶ Start Backup / Sync</button>
+          <button class="btn btn-purple" onclick="addToBatchQueue()">➕ Add to Batch Queue</button>
         </div>
         <div class="row" style="flex-wrap:wrap;">
-          <input id="profileNameInput" style="width:220px;" placeholder="Job name (e.g. UrBackup → OneDrive)" />
+          <input id="profileNameInput" style="width:220px;" placeholder="Job name (e.g. Docs → OneDrive)" />
           <button class="btn btn-primary" onclick="saveProfile()">💾 Save Job</button>
         </div>
       </div>
+
+      <!-- MULTI-FOLDER BATCH QUEUE -->
+      <div id="batchQueueBox" class="batch-queue-box" style="display:none;">
+        <div class="row" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:8px;">
+          <b>📦 Multi-Folder Batch Queue (<span id="batchQueueCount">0</span> batches)</b>
+          <div class="row" style="flex-wrap:wrap;">
+            <input id="batchNameInput" style="width:210px;" value="Multi-Folder Batch Backup" placeholder="Batch run title" />
+            <button class="btn btn-green btn-sm" onclick="startBatchSync()">▶ Run All Batches</button>
+            <button class="btn btn-sm" onclick="clearBatchQueue()">Clear Queue</button>
+          </div>
+        </div>
+        <div id="batchQueueList"></div>
+      </div>
     </div>
 
-    <!-- LIVE PROGRESS / COMPARE OUTPUT -->
+    <!-- LIVE MULTI-BATCH PROGRESS / COMPARE OUTPUT -->
     <div id="liveCard" class="card" style="display:none;">
       <div class="card-title">
         <span id="liveTitle">Live Progress</span>
@@ -354,15 +428,35 @@
           <button id="stopJobBtn" class="btn btn-red btn-sm" style="display:none;" onclick="stopCurrentJob()">■ Stop</button>
         </div>
       </div>
+
       <div id="progressSection" style="display:none;">
-        <div class="row" style="justify-content:space-between; font-size:13px;">
+        <!-- OVERALL BATCH PROGRESS -->
+        <div class="row" style="justify-content:space-between; font-size:13px; flex-wrap:wrap;">
           <span id="progStats">Starting...</span>
-          <b id="progPct">0%</b>
+          <b id="progPct" style="font-size:16px; color:#6ee7b7;">0%</b>
         </div>
         <div class="progress-bar-bg"><div id="progBar" class="progress-bar-fill"></div></div>
-        <div id="progFile" style="font-size:12px; color:var(--muted); margin-bottom:8px;"></div>
-        <div id="progLogs" class="log-box"></div>
+
+        <!-- LIVE METRIC TILES -->
+        <div class="stat-grid">
+          <div class="stat-box"><small>Active Batch</small><b id="statBatch">1 / 1</b></div>
+          <div class="stat-box"><small>Scanned Files</small><b id="statScanned">0</b></div>
+          <div class="stat-box"><small>Transferred Files</small><b id="statFiles">0 / 0</b></div>
+          <div class="stat-box"><small>Data Transferred</small><b id="statData">0 / 0 MiB</b></div>
+          <div class="stat-box"><small>Transfer Speed</small><b id="statSpeed">0.00 MB/s</b></div>
+          <div class="stat-box"><small>Estimated ETA</small><b id="statEta">--</b></div>
+        </div>
+
+        <!-- PER-BATCH FOLDER BREAKDOWN CARDS -->
+        <div id="batchCardsContainer" style="margin-bottom:12px;"></div>
+
+        <!-- DETAILED LOG OUTPUT -->
+        <details open>
+          <summary style="cursor:pointer; font-size:12px; color:var(--muted); margin-bottom:6px;">📜 Live Transfer &amp; Scan Log</summary>
+          <div id="progLogs" class="log-box"></div>
+        </details>
       </div>
+
       <div id="compareSection" style="display:none;">
         <div id="compareSummary" style="margin-bottom:10px; font-size:13px;"></div>
         <div style="max-height:260px; overflow:auto;">
@@ -377,23 +471,34 @@
     <!-- CONNECTED ACCOUNTS -->
     <div class="card">
       <div class="card-title">
-        <span>☁️ Connected Cloud Accounts &amp; Remote PCs</span>
-        <button class="btn btn-sm btn-primary" onclick="openAccountModal()">+ Connect New</button>
+        <span>☁️ Connected Cloud Accounts, Encrypted Vaults &amp; Remote PCs</span>
+        <div class="row">
+          <button class="btn btn-sm" onclick="checkLocalSpace()">💾 Local Disk Space</button>
+          <button class="btn btn-sm btn-primary" onclick="openAccountModal()">+ Connect New</button>
+        </div>
       </div>
+      <div id="localQuotaBar" style="display:none; margin-bottom:10px; padding:9px 12px; background:var(--panel-2); border:1px solid var(--border); border-radius:9px; font-size:12px;"></div>
       <div id="accountsGrid" class="accounts-grid"></div>
     </div>
 
     <!-- SAVED JOBS & RUN HISTORY -->
     <div class="card">
-      <div class="tabs">
-        <div class="tab active" id="tabProfiles" onclick="switchBottomTab('profiles')">📋 Saved Backup Jobs</div>
-        <div class="tab" id="tabHistory" onclick="switchBottomTab('history')">🕒 Run History</div>
+      <div class="card-title" style="margin-bottom:8px;">
+        <div class="tabs" style="margin-bottom:0;">
+          <div class="tab active" id="tabProfiles" onclick="switchBottomTab('profiles')">📋 Saved Backup Jobs</div>
+          <div class="tab" id="tabHistory" onclick="switchBottomTab('history')">🕒 Run History</div>
+        </div>
+        <div class="row">
+          <button class="btn btn-sm" onclick="exportProfiles()">⬇ Export Jobs JSON</button>
+          <button class="btn btn-sm" onclick="document.getElementById('importFileInp').click()">⬆ Import JSON</button>
+          <input type="file" id="importFileInp" accept=".json" style="display:none;" onchange="importProfilesFile(this)" />
+        </div>
       </div>
       <div id="profilesPane">
         <div style="overflow:auto;">
           <table>
             <thead>
-              <tr><th>Job Name</th><th>Source → Destination</th><th>Mode / Schedule</th><th>Last Run</th><th>Actions</th></tr>
+              <tr><th>Job Name</th><th>Source → Destination</th><th>Mode / Schedule / Options</th><th>Last Run</th><th>Actions</th></tr>
             </thead>
             <tbody id="profilesBody"></tbody>
           </table>
@@ -403,7 +508,7 @@
         <div style="overflow:auto;">
           <table>
             <thead>
-              <tr><th>Time</th><th>Job</th><th>Source → Dest</th><th>Status</th><th>Summary</th></tr>
+              <tr><th>Time</th><th>Job</th><th>Source → Dest</th><th>Status</th><th>Summary</th><th>Log</th></tr>
             </thead>
             <tbody id="historyBody"></tbody>
           </table>
@@ -470,7 +575,7 @@
     </div><!-- /osWorkspace -->
   </div>
 
-  <!-- FOLDER BROWSER MODAL -->
+  <!-- FOLDER & FILE BROWSER MODAL -->
   <div id="browserModal" class="modal-bg">
     <div class="modal">
       <div class="card-title">
@@ -482,6 +587,13 @@
         <input id="browserCurrentPath" readonly />
         <button class="btn btn-sm" onclick="browserNewFolder()">+ New Folder</button>
       </div>
+      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+        <label class="chk-row">
+          <input type="checkbox" id="browserShowFiles" onchange="loadBrowser(state.browserPath)" />
+          📄 Show Files (for 1-Click Single-File Download / Restore)
+        </label>
+        <span id="browserCount" style="font-size:12px; color:var(--muted);"></span>
+      </div>
       <div id="browserList" class="folder-list"></div>
       <div class="row" style="justify-content:flex-end;">
         <button class="btn" onclick="closeModal('browserModal')">Cancel</button>
@@ -490,16 +602,17 @@
     </div>
   </div>
 
-  <!-- CONNECT ACCOUNT WIZARD MODAL -->
+  <!-- CONNECT ACCOUNT / ENCRYPTED VAULT MODAL -->
   <div id="accountModal" class="modal-bg">
     <div class="modal">
       <div class="card-title">
-        <span>🔌 Connect Cloud Account / Remote PC / NAS</span>
+        <span>🔌 Connect Cloud Account / Remote PC / Encrypted Vault</span>
         <button class="btn btn-sm" onclick="closeModal('accountModal')">✕</button>
       </div>
       <div class="tabs">
-        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ OneDrive / Google Drive / Dropbox</div>
-        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ Remote PC / VPN / Nextcloud / S3</div>
+        <div class="tab active" id="mTabCloud" onclick="switchModalTab('cloud')">☁️ OneDrive / GDrive / Dropbox</div>
+        <div class="tab" id="mTabRemote" onclick="switchModalTab('remote')">🖥️ Remote PC / VPN / S3</div>
+        <div class="tab" id="mTabCrypt" onclick="switchModalTab('crypt')">🔐 Encrypted Vault</div>
       </div>
 
       <!-- CLOUD OAUTH -->
@@ -522,7 +635,7 @@
           <div id="oauthStatusText" style="font-size:13px; margin-bottom:10px;">Waiting for login...</div>
           <a id="oauthLinkBtn" href="#" target="_blank" class="btn btn-green" style="text-decoration:none; display:none;">🌐 Open Microsoft / Google Sign-In Page</a>
           <div style="margin-top:10px; font-size:11px; color:var(--muted);">
-            On this server's browser (<code>127.0.0.1:8091</code>), login completes automatically after you sign in.
+            On this computer's browser (<code>127.0.0.1:8091</code>), login completes automatically after you sign in.
             If you are on another PC, run <code>rclone authorize onedrive</code> there and paste the token JSON below:
           </div>
           <div class="row" style="margin-top:8px;">
@@ -563,7 +676,11 @@
         </div>
         <div id="remUserFields" class="row" style="margin-bottom:10px;">
           <div style="flex:1;"><label>Username</label><input id="remUser" /></div>
-          <div style="flex:1;"><label>Password</label><input id="remPass" type="password" /></div>
+          <div style="flex:1;"><label>Password (optional if using SSH Key)</label><input id="remPass" type="password" /></div>
+        </div>
+        <div id="remSftpKeyFields" style="margin-bottom:10px;">
+          <label>SSH Private Key PEM (optional, for passwordless SFTP)</label>
+          <textarea id="remSftpKey" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;..."></textarea>
         </div>
         <div id="remS3Fields" style="display:none;">
           <div class="row" style="margin-bottom:10px;">
@@ -577,6 +694,95 @@
         </div>
         <button class="btn btn-green" onclick="saveDirectRemote()">✓ Save &amp; Connect Account</button>
       </div>
+
+      <!-- ENCRYPTED CLOUD VAULT (RCLONE CRYPT) -->
+      <div id="modalCryptPane" style="display:none;">
+        <p style="margin:0 0 12px; font-size:12px; color:var(--muted);">
+          Creates a zero-knowledge <b>AES/NaCl Encrypted Vault</b> (via <code>rclone crypt</code>) inside any connected cloud account. Filenames, folder names, and file contents are encrypted locally before upload.
+        </p>
+        <div class="row" style="margin-bottom:10px;">
+          <div style="flex:1;">
+            <label>New Encrypted Vault Name</label>
+            <input id="cryptName" placeholder="e.g. secure_onedrive" />
+          </div>
+          <div style="flex:1;">
+            <label>Base Cloud / Remote Account</label>
+            <select id="cryptBaseRemote"></select>
+          </div>
+        </div>
+        <div style="margin-bottom:10px;">
+          <label>Folder inside Base Cloud</label>
+          <input id="cryptFolder" value="EncryptedVault" placeholder="EncryptedVault" />
+        </div>
+        <div class="row" style="margin-bottom:12px;">
+          <div style="flex:1;">
+            <label>Encryption Password (min 6 chars — save safely!)</label>
+            <input id="cryptPass" type="password" placeholder="Strong master password" />
+          </div>
+          <div style="flex:1;">
+            <label>Salt Passphrase (optional extra security)</label>
+            <input id="cryptPass2" type="password" placeholder="Optional salt" />
+          </div>
+        </div>
+        <button class="btn btn-purple" onclick="saveCryptVault()">🔐 Create Encrypted Vault</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- NOTIFICATIONS / ALERTS MODAL -->
+  <div id="alertsModal" class="modal-bg">
+    <div class="modal">
+      <div class="card-title">
+        <span>🔔 Backup Notifications &amp; Alerts</span>
+        <button class="btn btn-sm" onclick="closeModal('alertsModal')">✕</button>
+      </div>
+      <div class="row" style="margin-bottom:12px; flex-wrap:wrap;">
+        <label class="chk-row"><input type="checkbox" id="alertEnabled" /> Enable Automatic Alerts</label>
+        <label class="chk-row"><input type="checkbox" id="alertOnlyErrors" /> Only Alert on Errors / Failures</label>
+      </div>
+      <div style="margin-bottom:10px;">
+        <label>Telegram Bot Token (optional)</label>
+        <input id="alertTgToken" placeholder="123456:ABC-DEF..." />
+      </div>
+      <div style="margin-bottom:10px;">
+        <label>Telegram Chat ID (optional)</label>
+        <input id="alertTgChat" placeholder="e.g. 987654321" />
+      </div>
+      <div style="margin-bottom:10px;">
+        <label>Webhook URL — Slack / Discord / Teams / n8n (optional)</label>
+        <input id="alertWebhook" placeholder="https://hooks.slack.com/services/..." />
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <div style="flex:2;"><label>SMTP Host (optional)</label><input id="alertSmtpHost" placeholder="smtp.gmail.com" /></div>
+        <div style="flex:1;"><label>Port</label><input id="alertSmtpPort" value="587" /></div>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <div style="flex:1;"><label>SMTP Username</label><input id="alertSmtpUser" /></div>
+        <div style="flex:1;"><label>SMTP Password</label><input id="alertSmtpPass" type="password" /></div>
+      </div>
+      <div style="margin-bottom:14px;">
+        <label>Send Alert Emails To</label>
+        <input id="alertSmtpTo" placeholder="admin@example.com" />
+      </div>
+      <div class="row" style="justify-content:space-between; flex-wrap:wrap;">
+        <button class="btn btn-amber" onclick="testAlerts()">🔔 Send Test Alert</button>
+        <div class="row">
+          <button class="btn" onclick="closeModal('alertsModal')">Cancel</button>
+          <button class="btn btn-green" onclick="saveAlertsConfig()">💾 Save Alert Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RUN HISTORY FULL LOG MODAL -->
+  <div id="logModal" class="modal-bg">
+    <div class="modal" style="max-width:780px;">
+      <div class="card-title">
+        <span id="logModalTitle">📄 Run Log</span>
+        <button class="btn btn-sm" onclick="closeModal('logModal')">✕</button>
+      </div>
+      <div id="logModalMeta" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
+      <div id="logModalBody" class="log-box" style="max-height:420px;"></div>
     </div>
   </div>
 
@@ -590,6 +796,7 @@ let state = {
   remotes: [],
   presets: [],
   mode: 'copy',
+  batchQueue: [],
   currentJobId: null,
   pollTimer: null,
   oauthTimer: null,
@@ -599,12 +806,41 @@ let state = {
   browserParent: '/',
 };
 
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmtBytes(b) {
+  const n = Number(b || 0);
+  if (n >= 1024 ** 4) return (n / 1024 ** 4).toFixed(2) + ' TB';
+  if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB';
+  if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(2) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function fmtEta(sec) {
+  if (sec == null || !isFinite(sec)) return '--';
+  const s = Math.max(0, Math.round(Number(sec)));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}h ${m}m ${r}s`;
+  if (m > 0) return `${m}m ${r}s`;
+  return `${r}s`;
+}
+
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.style.display = 'block';
   clearTimeout(window._toastT);
-  window._toastT = setTimeout(() => t.style.display = 'none', 3600);
+  window._toastT = setTimeout(() => t.style.display = 'none', 4000);
 }
 
 async function api(url, opts = {}) {
@@ -673,10 +909,16 @@ function populateSelects() {
   ['srcRemote', 'dstRemote'].forEach(id => {
     const sel = document.getElementById(id);
     const prev = sel.value || 'local';
-    sel.innerHTML = `<option value="local">💻 This Computer (${state.hostname})</option>` +
-      state.remotes.map(r => `<option value="${r.name}">☁️ ${r.name} (${r.type}${r.info ? ' • ' + r.info : ''})</option>`).join('');
+    sel.innerHTML = `<option value="local">💻 This Computer (${esc(state.hostname)})</option>` +
+      state.remotes.map(r => `<option value="${esc(r.name)}">${r.type === 'crypt' ? '🔐' : '☁️'} ${esc(r.name)} (${esc(r.type)}${r.info ? ' • ' + esc(r.info) : ''})</option>`).join('');
     if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
   });
+  const cryptSel = document.getElementById('cryptBaseRemote');
+  if (cryptSel) {
+    cryptSel.innerHTML = state.remotes.length
+      ? state.remotes.map(r => `<option value="${esc(r.name)}">${esc(r.name)} (${esc(r.type)})</option>`).join('')
+      : `<option value="">-- Connect a cloud account first --</option>`;
+  }
   document.getElementById('accCount').textContent = state.remotes.length;
   renderAccounts();
   renderPresetChips();
@@ -700,11 +942,11 @@ function renderPresetChips() {
     const rem = document.getElementById(side + 'Remote').value;
     if (rem !== 'local') {
       box.innerHTML = `<span class="chip" onclick="document.getElementById('${side}Path').value=''">Root (/)</span>
-        <span class="chip" onclick="document.getElementById('${side}Path').value='CSI_Server_Backups'">CSI_Server_Backups</span>`;
+        <span class="chip" onclick="document.getElementById('${side}Path').value='CSI_Backups'">CSI_Backups</span>`;
       return;
     }
     box.innerHTML = state.presets.map(p =>
-      `<span class="chip" onclick="document.getElementById('${side}Path').value='${p.path}'">${p.label.split(' (')[0]}</span>`
+      `<span class="chip" onclick='document.getElementById("${side}Path").value=${JSON.stringify(p.path)}'>${esc(p.label.split(' (')[0])}</span>`
     ).join('');
   });
 }
@@ -712,18 +954,20 @@ function renderPresetChips() {
 function renderAccounts() {
   const grid = document.getElementById('accountsGrid');
   if (!state.remotes.length) {
-    grid.innerHTML = `<div style="color:var(--muted); font-size:13px;">No cloud or remote accounts connected yet. Click <b>+ Connect Account / Cloud / PC</b> above to add OneDrive, Google Drive, SFTP, SMB, or Nextcloud.</div>`;
+    grid.innerHTML = `<div style="color:var(--muted); font-size:13px;">No cloud or remote accounts connected yet. Click <b>+ Connect Account / Cloud / PC</b> above to add OneDrive, Google Drive, SFTP, SMB, Nextcloud, or an Encrypted Vault.</div>`;
     return;
   }
   grid.innerHTML = state.remotes.map(r => `
     <div class="acc-card">
-      <div class="acc-type">${r.type}</div>
-      <div style="font-weight:700; font-size:14px;">${r.name}</div>
-      <div style="font-size:12px; color:var(--muted); word-break:break-all;">${r.info || 'Connected'}</div>
-      <div class="row" style="margin-top:6px;">
-        <button class="btn btn-sm" onclick="testAccount('${r.name}')">Test</button>
-        <button class="btn btn-sm btn-green" onclick="useAsDest('${r.name}')">Use as Dest</button>
-        <button class="btn btn-sm btn-red" onclick="deleteAccount('${r.name}')">✕</button>
+      <div class="acc-type">${r.type === 'crypt' ? '🔐 ' : ''}${esc(r.type)}</div>
+      <div style="font-weight:700; font-size:14px;">${esc(r.name)}</div>
+      <div style="font-size:12px; color:var(--muted); word-break:break-all;">${esc(r.info || 'Connected')}</div>
+      <div id="quota_${esc(r.name)}" style="font-size:11px; color:var(--muted);"></div>
+      <div class="row" style="margin-top:6px; flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick='testAccount(${JSON.stringify(r.name)})'>Test</button>
+        <button class="btn btn-sm" onclick='checkAccountSpace(${JSON.stringify(r.name)})'>📊 Space</button>
+        <button class="btn btn-sm btn-green" onclick='useAsDest(${JSON.stringify(r.name)})'>Use as Dest</button>
+        <button class="btn btn-sm btn-red" onclick='deleteAccount(${JSON.stringify(r.name)})'>✕</button>
       </div>
     </div>
   `).join('');
@@ -745,6 +989,32 @@ async function testAccount(name) {
   } catch (e) { toast(`Error: ${e.message}`); }
 }
 
+async function checkAccountSpace(name) {
+  const el = document.getElementById('quota_' + name);
+  if (el) el.textContent = 'Checking storage quota...';
+  try {
+    const r = await api(`/api/remotes/${encodeURIComponent(name)}/about`);
+    if (r.status === 'ok' && el) {
+      el.innerHTML = `<b>${fmtBytes(r.used)}</b> / ${fmtBytes(r.total)} (${r.percent}% used • ${fmtBytes(r.free)} free)
+        <div class="progress-bar-bg progress-bar-sm"><div class="progress-bar-fill" style="width:${Math.min(100, r.percent)}%"></div></div>`;
+    } else if (el) {
+      el.textContent = r.detail || 'Quota not reported by provider';
+    }
+  } catch (e) { if (el) el.textContent = e.message; }
+}
+
+async function checkLocalSpace() {
+  const box = document.getElementById('localQuotaBar');
+  box.style.display = 'block';
+  box.textContent = 'Checking local disk space...';
+  try {
+    const p = document.getElementById('srcPath').value.trim() || state.defaultLocalPath || '/';
+    const r = await api(`/api/remotes/local/about?path=${encodeURIComponent(p)}`);
+    box.innerHTML = `💾 <b>Local Disk (${esc(p)}):</b> ${fmtBytes(r.used)} used / ${fmtBytes(r.total)} total — <b>${fmtBytes(r.free)} free</b> (${r.percent}% used)
+      <div class="progress-bar-bg progress-bar-sm"><div class="progress-bar-fill" style="width:${Math.min(100, r.percent)}%"></div></div>`;
+  } catch (e) { box.textContent = `Error: ${e.message}`; }
+}
+
 async function deleteAccount(name) {
   if (!confirm(`Remove account "${name}"?`)) return;
   try {
@@ -755,7 +1025,7 @@ async function deleteAccount(name) {
   } catch (e) { toast(`Error: ${e.message}`); }
 }
 
-// ---------- Folder Browser ----------
+// ---------- Folder & File Browser ----------
 async function openBrowser(side) {
   state.browserSide = side;
   state.browserRemote = document.getElementById(side + 'Remote').value;
@@ -765,30 +1035,39 @@ async function openBrowser(side) {
 }
 
 async function loadBrowser(path) {
-  document.getElementById('browserTitle').textContent = `📁 Browse: ${state.browserRemote === 'local' ? 'Local Server' : state.browserRemote}`;
+  const showFiles = document.getElementById('browserShowFiles').checked;
+  document.getElementById('browserTitle').textContent = `📁 Browse: ${state.browserRemote === 'local' ? 'This Computer' : state.browserRemote}`;
   document.getElementById('browserCurrentPath').value = path || '/';
   const list = document.getElementById('browserList');
-  list.innerHTML = `<div class="folder-item" style="color:var(--muted);">Loading folders...</div>`;
+  list.innerHTML = `<div class="folder-item" style="color:var(--muted);">Loading...</div>`;
   try {
     const r = await api('/api/browse', {
       method: 'POST',
-      body: JSON.stringify({ remote: state.browserRemote, path, include_files: false }),
+      body: JSON.stringify({ remote: state.browserRemote, path, include_files: showFiles }),
     });
     state.browserPath = r.path;
     state.browserParent = r.parent;
     document.getElementById('browserCurrentPath').value = r.path || '/';
+    document.getElementById('browserCount').textContent = `${r.entries.length} item(s)`;
     if (!r.entries.length) {
-      list.innerHTML = `<div class="folder-item" style="color:var(--muted);">(No subfolders — click "Select This Folder" to use here)</div>`;
+      list.innerHTML = `<div class="folder-item" style="color:var(--muted);">(Empty — click "Select This Folder" to use here)</div>`;
       return;
     }
-    list.innerHTML = r.entries.map(e => `
-      <div class="folder-item" onclick='loadBrowser(${JSON.stringify(e.path)})'>
-        <span>📁 ${e.name}</span>
-        <span style="color:var(--muted); font-size:11px;">Open →</span>
-      </div>
-    `).join('');
+    list.innerHTML = r.entries.map(e => {
+      if (e.is_dir) {
+        return `<div class="folder-item" onclick='loadBrowser(${JSON.stringify(e.path)})'>
+          <span>📁 ${esc(e.name)}</span>
+          <span style="color:var(--muted); font-size:11px;">Open →</span>
+        </div>`;
+      }
+      const dlUrl = `/api/download?remote=${encodeURIComponent(state.browserRemote)}&path=${encodeURIComponent(e.path)}`;
+      return `<div class="folder-item" style="cursor:default;">
+        <span style="word-break:break-all;">📄 ${esc(e.name)} <small style="color:var(--muted);">(${fmtBytes(e.size)})</small></span>
+        <a href="${dlUrl}" target="_blank" class="btn btn-sm btn-green" style="text-decoration:none;">⬇ Download</a>
+      </div>`;
+    }).join('');
   } catch (e) {
-    list.innerHTML = `<div class="folder-item" style="color:var(--red);">${e.message}</div>`;
+    list.innerHTML = `<div class="folder-item" style="color:var(--red);">${esc(e.message)}</div>`;
   }
 }
 
@@ -819,7 +1098,7 @@ function closeModal(id) {
   if (id === 'accountModal' && state.oauthTimer) { clearInterval(state.oauthTimer); state.oauthTimer = null; }
 }
 
-// ---------- Connect Account Modal ----------
+// ---------- Connect Account / Crypt Vault Modal ----------
 function openAccountModal() {
   document.getElementById('oauthBox').style.display = 'none';
   document.getElementById('accountModal').classList.add('open');
@@ -828,8 +1107,10 @@ function openAccountModal() {
 function switchModalTab(tab) {
   document.getElementById('mTabCloud').classList.toggle('active', tab === 'cloud');
   document.getElementById('mTabRemote').classList.toggle('active', tab === 'remote');
+  document.getElementById('mTabCrypt').classList.toggle('active', tab === 'crypt');
   document.getElementById('modalCloudPane').style.display = tab === 'cloud' ? 'block' : 'none';
   document.getElementById('modalRemotePane').style.display = tab === 'remote' ? 'block' : 'none';
+  document.getElementById('modalCryptPane').style.display = tab === 'crypt' ? 'block' : 'none';
 }
 
 function onRemTypeChange() {
@@ -837,6 +1118,7 @@ function onRemTypeChange() {
   document.getElementById('remHostFields').style.display = (t === 'sftp' || t === 'ftp' || t === 'smb') ? 'block' : 'none';
   document.getElementById('remWebdavFields').style.display = (t === 'webdav') ? 'block' : 'none';
   document.getElementById('remUserFields').style.display = (t !== 's3') ? 'flex' : 'none';
+  document.getElementById('remSftpKeyFields').style.display = (t === 'sftp') ? 'block' : 'none';
   document.getElementById('remS3Fields').style.display = (t === 's3') ? 'block' : 'none';
   if (t === 'sftp') document.getElementById('remPort').value = '22';
   if (t === 'ftp') document.getElementById('remPort').value = '21';
@@ -907,6 +1189,7 @@ async function saveDirectRemote() {
     port: document.getElementById('remPort').value.trim(),
     user: document.getElementById('remUser').value.trim(),
     password: document.getElementById('remPass').value,
+    key_pem: document.getElementById('remSftpKey').value.trim(),
     url: document.getElementById('remUrl').value.trim(),
     vendor: 'nextcloud',
     access_key_id: document.getElementById('remS3Key').value.trim(),
@@ -923,7 +1206,76 @@ async function saveDirectRemote() {
   } catch (e) { toast(`Error: ${e.message}`); }
 }
 
-// ---------- Compare & Sync ----------
+async function saveCryptVault() {
+  const payload = {
+    name: document.getElementById('cryptName').value.trim(),
+    base_remote: document.getElementById('cryptBaseRemote').value,
+    base_folder: document.getElementById('cryptFolder').value.trim() || 'EncryptedVault',
+    password: document.getElementById('cryptPass').value,
+    password2: document.getElementById('cryptPass2').value,
+  };
+  if (!payload.name || !payload.base_remote || payload.password.length < 6) {
+    return toast('Enter Vault Name, Base Account, and a Password (min 6 chars)');
+  }
+  try {
+    const r = await api('/api/remotes/crypt', { method: 'POST', body: JSON.stringify(payload) });
+    state.remotes = r.remotes;
+    populateSelects();
+    closeModal('accountModal');
+    toast(`🔐 Encrypted Vault "${payload.name}" created!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+// ---------- Alerts Modal ----------
+async function openAlertsModal() {
+  document.getElementById('alertsModal').classList.add('open');
+  try {
+    const c = await api('/api/alerts/config');
+    document.getElementById('alertEnabled').checked = !!c.enabled;
+    document.getElementById('alertOnlyErrors').checked = !!c.only_errors;
+    document.getElementById('alertTgToken').value = c.telegram_token || '';
+    document.getElementById('alertTgChat').value = c.telegram_chat || '';
+    document.getElementById('alertWebhook').value = c.webhook_url || '';
+    document.getElementById('alertSmtpHost').value = c.smtp_host || '';
+    document.getElementById('alertSmtpPort').value = c.smtp_port || '587';
+    document.getElementById('alertSmtpUser').value = c.smtp_user || '';
+    document.getElementById('alertSmtpPass').value = c.has_smtp_pass ? '__UNCHANGED__' : '';
+    document.getElementById('alertSmtpTo').value = c.smtp_to || '';
+  } catch (e) { toast(`Error loading alerts: ${e.message}`); }
+}
+
+async function saveAlertsConfig() {
+  try {
+    await api('/api/alerts/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        enabled: document.getElementById('alertEnabled').checked,
+        only_errors: document.getElementById('alertOnlyErrors').checked,
+        telegram_token: document.getElementById('alertTgToken').value.trim(),
+        telegram_chat: document.getElementById('alertTgChat').value.trim(),
+        webhook_url: document.getElementById('alertWebhook').value.trim(),
+        smtp_host: document.getElementById('alertSmtpHost').value.trim(),
+        smtp_port: document.getElementById('alertSmtpPort').value.trim() || '587',
+        smtp_user: document.getElementById('alertSmtpUser').value.trim(),
+        smtp_pass: document.getElementById('alertSmtpPass').value,
+        smtp_to: document.getElementById('alertSmtpTo').value.trim(),
+      }),
+    });
+    toast('✓ Alert settings saved!');
+    closeModal('alertsModal');
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function testAlerts() {
+  toast('Sending test alert...');
+  try {
+    const r = await api('/api/alerts/test', { method: 'POST' });
+    if (r.sent) toast(`✓ Test alert sent! (${JSON.stringify(r.results)})`);
+    else toast('No notification channel configured yet (fill Telegram, Webhook, or SMTP and Save first)');
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+// ---------- Compare, Single Sync & Multi-Folder Batch Queue ----------
 function currentPairPayload() {
   return {
     source_remote: document.getElementById('srcRemote').value,
@@ -933,8 +1285,78 @@ function currentPairPayload() {
     mode: state.mode,
     excludes: document.getElementById('excludesInput').value.trim(),
     bwlimit: document.getElementById('bwlimitInput').value.trim(),
+    keep_versions: document.getElementById('keepVersionsChk').checked,
+    checksum: document.getElementById('checksumChk').checked,
     profile_name: document.getElementById('profileNameInput').value.trim() || 'Quick Sync',
   };
+}
+
+function addToBatchQueue() {
+  const p = currentPairPayload();
+  if (!p.source_path && p.source_remote === 'local') return toast('Select a Source folder first');
+  state.batchQueue.push({
+    source_remote: p.source_remote,
+    source_path: p.source_path,
+    dest_remote: p.dest_remote,
+    dest_path: p.dest_path,
+    mode: p.mode,
+  });
+  renderBatchQueue();
+  toast(`Added as Batch #${state.batchQueue.length}! Add more folders or click "Run All Batches".`);
+}
+
+function removeBatchItem(idx) {
+  state.batchQueue.splice(idx, 1);
+  renderBatchQueue();
+}
+
+function clearBatchQueue() {
+  state.batchQueue = [];
+  renderBatchQueue();
+}
+
+function renderBatchQueue() {
+  const box = document.getElementById('batchQueueBox');
+  const cnt = document.getElementById('batchQueueCount');
+  const list = document.getElementById('batchQueueList');
+  cnt.textContent = state.batchQueue.length;
+  if (!state.batchQueue.length) {
+    box.style.display = 'none';
+    return;
+  }
+  box.style.display = 'block';
+  list.innerHTML = state.batchQueue.map((it, idx) => {
+    const mainNm = (it.source_path || it.source_remote).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || it.source_remote;
+    return `<div class="batch-queue-item">
+      <div>
+        <span class="tag tag-purple">Batch #${idx + 1}</span>
+        <b>📁 ${esc(mainNm)}</b> —
+        <code>${esc(it.source_remote)}:${esc(it.source_path)}</code> →
+        <code>${esc(it.dest_remote)}:${esc(it.dest_path)}</code>
+        <span class="tag tag-run">${esc(it.mode)}</span>
+      </div>
+      <button class="btn btn-sm btn-red" onclick="removeBatchItem(${idx})">✕</button>
+    </div>`;
+  }).join('');
+}
+
+async function startBatchSync() {
+  if (!state.batchQueue.length) return toast('Add at least 1 folder pair to the Batch Queue first');
+  try {
+    const r = await api('/api/jobs/batch', {
+      method: 'POST',
+      body: JSON.stringify({
+        batch_name: document.getElementById('batchNameInput').value.trim() || `Batch Backup (${state.batchQueue.length} folders)`,
+        items: state.batchQueue,
+        excludes: document.getElementById('excludesInput').value.trim(),
+        bwlimit: document.getElementById('bwlimitInput').value.trim(),
+        keep_versions: document.getElementById('keepVersionsChk').checked,
+        checksum: document.getElementById('checksumChk').checked,
+      }),
+    });
+    trackJob(r.job.job_id);
+    toast(`Started ${state.batchQueue.length}-folder Batch Backup!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
 }
 
 async function runCompare() {
@@ -956,10 +1378,10 @@ async function runCompare() {
     document.getElementById('liveBadge').textContent = `${r.total_changes} CHANGES`;
     document.getElementById('compareSummary').innerHTML = r.total_changes === 0
       ? '<b>✓ Already in sync!</b> No files need to be copied or updated.'
-      : `<b>${r.total_changes}</b> file change(s) ready to sync. ${r.note ? `<span style="color:var(--muted);">(${r.note})</span>` : ''}`;
+      : `<b>${r.total_changes}</b> file change(s) ready to sync. ${r.note ? `<span style="color:var(--muted);">(${esc(r.note)})</span>` : ''}`;
     document.getElementById('compareBody').innerHTML = r.changes.map(c => {
       const cls = c.action === 'DELETE' ? 'tag-err' : (c.action === 'UPDATE' ? 'tag-warn' : 'tag-ok');
-      return `<tr><td><span class="tag ${cls}">${c.action}</span></td><td>${c.file}</td></tr>`;
+      return `<tr><td><span class="tag ${cls}">${esc(c.action)}</span></td><td>${esc(c.file)}</td></tr>`;
     }).join('');
   } catch (e) {
     document.getElementById('liveBadge').className = 'tag tag-err';
@@ -983,7 +1405,80 @@ function trackJob(jobId) {
   document.getElementById('progressSection').style.display = 'block';
   if (state.pollTimer) clearInterval(state.pollTimer);
   pollJobs();
-  state.pollTimer = setInterval(pollJobs, 1200);
+  state.pollTimer = setInterval(pollJobs, 1000);
+}
+
+function phaseBadge(phase) {
+  switch (phase) {
+    case 'scanning': return `<span class="tag tag-warn">🔍 SCANNING</span>`;
+    case 'transferring': return `<span class="tag tag-run">🚀 TRANSFERRING</span>`;
+    case 'completed': return `<span class="tag tag-ok">✅ COMPLETED</span>`;
+    case 'error': return `<span class="tag tag-err">❌ ERROR</span>`;
+    case 'cancelled': return `<span class="tag tag-err">⛔ CANCELLED</span>`;
+    default: return `<span class="tag" style="background:rgba(147,164,195,.18);color:var(--muted);">⏳ QUEUED</span>`;
+  }
+}
+
+function renderBatchCards(batches) {
+  const box = document.getElementById('batchCardsContainer');
+  if (!batches || !batches.length) {
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = batches.map(b => {
+    const cls = b.status === 'running' ? 'active-batch' : (b.status === 'success' ? 'done-batch' : (b.status === 'error' ? 'err-batch' : ''));
+    const subs = (b.subfolders || []);
+    const activeFiles = (b.active_files || []);
+    const recentFiles = (b.recent_files || []).slice(-5);
+    const spd = ((b.speed_bps || 0) / (1024 * 1024)).toFixed(2);
+    return `
+      <div class="batch-card ${cls}">
+        <div class="batch-head">
+          <div>
+            <span class="tag tag-purple">Batch #${b.index}</span>
+            <b style="font-size:14px; margin-left:4px;">📁 ${esc(b.main_folder)}</b>
+            <span style="margin-left:6px;">${phaseBadge(b.phase)}</span>
+          </div>
+          <b style="font-size:15px; color:${b.status === 'success' ? '#6ee7b7' : '#93c5fd'};">${Number(b.percent || 0).toFixed(1)}%</b>
+        </div>
+        <div style="font-size:12px; color:var(--muted); margin-top:4px; word-break:break-all;">
+          <code>${esc(b.source_spec)}</code> → <code>${esc(b.dest_spec)}</code> • Mode: <b>${esc(b.mode)}</b>
+        </div>
+        <div class="progress-bar-bg progress-bar-sm">
+          <div class="progress-bar-fill" style="width:${Math.min(100, Number(b.percent || 0))}%"></div>
+        </div>
+        <div style="font-size:12px; color:var(--muted); display:flex; gap:14px; flex-wrap:wrap; margin-top:4px;">
+          <span>🔍 Scanned: <b style="color:var(--text);">${b.scanned_files || 0}</b> files</span>
+          <span>📤 Copied: <b style="color:var(--text);">${b.files_done || 0} / ${b.files_total || b.files_done || 0}</b></span>
+          <span>💾 Data: <b style="color:var(--text);">${fmtBytes(b.bytes_done)} / ${fmtBytes(b.bytes_total)}</b></span>
+          <span>⚡ Speed: <b style="color:var(--text);">${spd} MB/s</b></span>
+          ${b.eta_sec != null ? `<span>⏱ ETA: <b style="color:var(--text);">${fmtEta(b.eta_sec)}</b></span>` : ''}
+        </div>
+        ${subs.length ? `
+          <div style="margin-top:8px;">
+            <span style="font-size:11px; color:var(--muted);">Subfolders inside <b>${esc(b.main_folder)}</b> (${subs.length}):</span>
+            <div class="chips" style="margin-top:4px;">
+              ${subs.map(s => `<span class="chip chip-static">📁 ${esc(s)}</span>`).join('')}
+            </div>
+          </div>` : ''}
+        ${activeFiles.length ? `
+          <div style="margin-top:8px;">
+            <span style="font-size:11px; color:#93c5fd;">Active Transferring Files:</span>
+            ${activeFiles.map(f => `
+              <div class="active-file-row">
+                <div class="row" style="justify-content:space-between;">
+                  <span style="word-break:break-all;">📄 ${esc(f.name)}</span>
+                  <b>${f.percent}% (${fmtBytes(f.bytes)} / ${fmtBytes(f.size)})</b>
+                </div>
+                <div class="progress-bar-bg progress-bar-sm"><div class="progress-bar-fill" style="width:${Math.min(100, f.percent)}%"></div></div>
+              </div>`).join('')}
+          </div>` : ''}
+        ${recentFiles.length ? `
+          <div style="margin-top:8px; font-size:11px; color:var(--muted);">
+            Recent Files: ${recentFiles.map(rf => `<code>${esc(rf.name)}</code>`).join(' • ')}
+          </div>` : ''}
+      </div>`;
+  }).join('');
 }
 
 async function pollJobs() {
@@ -991,23 +1486,29 @@ async function pollJobs() {
     const r = await api('/api/jobs/active');
     const job = r.jobs.find(j => j.job_id === state.currentJobId) || r.jobs[0];
     if (!job) return;
-    document.getElementById('liveTitle').textContent = `▶ ${job.profile_name}: ${job.source_spec} → ${job.dest_spec}`;
-    const mbDone = (job.bytes_done / (1024*1024)).toFixed(2);
-    const mbTot = (job.bytes_total / (1024*1024)).toFixed(2);
-    const spd = (job.speed_bps / (1024*1024)).toFixed(2);
-    document.getElementById('progStats').textContent =
-      `Files: ${job.files_done}/${job.files_total || job.files_done} • Data: ${mbDone} / ${mbTot} MiB • Speed: ${spd} MB/s` +
-      (job.eta_sec != null ? ` • ETA: ${job.eta_sec}s` : '');
-    document.getElementById('progPct').textContent = `${job.percent}%`;
-    document.getElementById('progBar').style.width = `${Math.min(100, job.percent)}%`;
-    document.getElementById('progFile').textContent = job.current_file ? `Transferring: ${job.current_file}` : job.summary;
+    document.getElementById('liveTitle').textContent = `▶ ${job.profile_name} (${job.source_spec} → ${job.dest_spec})`;
+    const spd = ((job.speed_bps || 0) / (1024 * 1024)).toFixed(2);
+    document.getElementById('progStats').textContent = job.summary || 'Processing...';
+    document.getElementById('progPct').textContent = `${Number(job.percent || 0).toFixed(1)}%`;
+    document.getElementById('progBar').style.width = `${Math.min(100, Number(job.percent || 0))}%`;
+
+    document.getElementById('statBatch').textContent = `${job.current_batch_index || 1} / ${job.total_batches || 1}`;
+    document.getElementById('statScanned').textContent = `${job.scanned_files || 0}`;
+    document.getElementById('statFiles').textContent = `${job.files_done || 0} / ${job.files_total || job.files_done || 0}`;
+    document.getElementById('statData').textContent = `${fmtBytes(job.bytes_done)} / ${fmtBytes(job.bytes_total)}`;
+    document.getElementById('statSpeed').textContent = `${spd} MB/s`;
+    document.getElementById('statEta').textContent = fmtEta(job.eta_sec);
+
+    renderBatchCards(job.batches || []);
     document.getElementById('progLogs').textContent = (job.logs || []).join('\n') || job.summary;
+
     const badge = document.getElementById('liveBadge');
     const stopBtn = document.getElementById('stopJobBtn');
     if (job.status === 'running') {
       badge.className = 'tag tag-run'; badge.textContent = 'RUNNING'; stopBtn.style.display = 'inline-flex';
     } else {
       clearInterval(state.pollTimer);
+      state.pollTimer = null;
       stopBtn.style.display = 'none';
       badge.className = job.status === 'success' ? 'tag tag-ok' : 'tag tag-err';
       badge.textContent = job.status.toUpperCase();
@@ -1044,24 +1545,65 @@ async function loadProfiles() {
     tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No saved backup jobs yet. Configure Left &amp; Right above and click <b>Save Job</b>.</td></tr>`;
     return;
   }
-  tb.innerHTML = r.profiles.map(p => `
-    <tr>
-      <td><b>${p.name}</b></td>
-      <td style="font-size:12px;"><code>${p.source_remote}:${p.source_path}</code> → <code>${p.dest_remote}:${p.dest_path}</code></td>
-      <td><span class="tag tag-run">${p.mode}</span> <span class="tag tag-warn">${p.schedule}</span></td>
-      <td style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${p.last_status}</span> ` : 'Never'} ${p.last_run_at ? p.last_run_at.slice(0,16).replace('T',' ') : ''}</td>
-      <td class="row">
-        <button class="btn btn-sm btn-green" onclick="runSavedProfile('${p.id}')">▶ Run</button>
-        <button class="btn btn-sm" onclick='loadIntoEditor(${JSON.stringify(p)})'>Load</button>
-        <button class="btn btn-sm btn-red" onclick="deleteProfile('${p.id}')">✕</button>
-      </td>
-    </tr>
-  `).join('');
+  tb.innerHTML = r.profiles.map(p => {
+    const enabled = !!p.enabled;
+    return `
+      <tr style="${enabled ? '' : 'opacity:0.6;'}">
+        <td><b>${esc(p.name)}</b> ${enabled ? '' : '<span class="tag tag-err">PAUSED</span>'}</td>
+        <td style="font-size:12px;"><code>${esc(p.source_remote)}:${esc(p.source_path)}</code> → <code>${esc(p.dest_remote)}:${esc(p.dest_path)}</code></td>
+        <td>
+          <span class="tag tag-run">${esc(p.mode)}</span>
+          <span class="tag ${p.schedule === 'realtime' ? 'tag-purple' : 'tag-warn'}">${esc(p.schedule)}</span>
+          ${p.keep_versions ? '<span class="tag tag-ok">♻️ Ver</span>' : ''}
+          ${p.checksum ? '<span class="tag tag-ok">✓ Hash</span>' : ''}
+        </td>
+        <td style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${esc(p.last_status)}</span> ` : 'Never'} ${p.last_run_at ? esc(p.last_run_at.slice(0,16).replace('T',' ')) : ''}</td>
+        <td class="row" style="flex-wrap:wrap;">
+          <button class="btn btn-sm btn-green" onclick='runSavedProfile(${JSON.stringify(p.id)})'>▶ Run</button>
+          <button class="btn btn-sm" onclick='toggleProfile(${JSON.stringify(p.id)})'>${enabled ? '⏸ Pause' : '▶ Resume'}</button>
+          <button class="btn btn-sm" onclick='loadIntoEditor(${JSON.stringify(p)})'>Load</button>
+          <button class="btn btn-sm btn-red" onclick='deleteProfile(${JSON.stringify(p.id)})'>✕</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+async function toggleProfile(id) {
+  try {
+    const r = await api(`/api/profiles/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+    toast(r.enabled ? '▶ Job schedule resumed' : '⏸ Job schedule paused');
+    await loadProfiles();
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function exportProfiles() {
+  try {
+    const data = await api('/api/profiles/export');
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `csi-cloudsync-jobs-${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+    toast(`Exported ${data.profiles.length} job(s)!`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function importProfilesFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const json = JSON.parse(text);
+    const r = await api('/api/profiles/import', { method: 'POST', body: JSON.stringify(json) });
+    toast(`✓ Imported ${r.imported} job(s)!`);
+    await loadProfiles();
+  } catch (e) { toast(`Import error: ${e.message}`); }
+  input.value = '';
 }
 
 async function runSavedProfile(id) {
   try {
-    const r = await api(`/api/profiles/${id}/run`, { method: 'POST' });
+    const r = await api(`/api/profiles/${encodeURIComponent(id)}/run`, { method: 'POST' });
     trackJob(r.job.job_id);
     toast('Job started!');
   } catch (e) { toast(`Error: ${e.message}`); }
@@ -1076,6 +1618,8 @@ function loadIntoEditor(p) {
   document.getElementById('bwlimitInput').value = p.bwlimit || '';
   document.getElementById('scheduleInput').value = p.schedule || 'manual';
   document.getElementById('profileNameInput').value = p.name;
+  document.getElementById('keepVersionsChk').checked = !!p.keep_versions;
+  document.getElementById('checksumChk').checked = !!p.checksum;
   selectMode(p.mode);
   renderPresetChips();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1083,7 +1627,7 @@ function loadIntoEditor(p) {
 
 async function deleteProfile(id) {
   if (!confirm('Delete this saved backup job?')) return;
-  await api(`/api/profiles/${id}`, { method: 'DELETE' });
+  await api(`/api/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
   await loadProfiles();
 }
 
@@ -1091,18 +1635,32 @@ async function loadHistory() {
   const r = await api('/api/history');
   const tb = document.getElementById('historyBody');
   if (!r.history.length) {
-    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No sync runs yet.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">No sync runs yet.</td></tr>`;
     return;
   }
   tb.innerHTML = r.history.map(h => `
     <tr>
-      <td style="font-size:12px;">${(h.started_at || '').slice(0,19).replace('T',' ')}</td>
-      <td><b>${h.profile_name}</b></td>
-      <td style="font-size:12px;"><code>${h.source_spec}</code> → <code>${h.dest_spec}</code></td>
-      <td><span class="tag ${h.status==='success'?'tag-ok':(h.status==='running'?'tag-run':'tag-err')}">${h.status}</span></td>
-      <td style="font-size:12px;">${h.summary || ''}</td>
+      <td style="font-size:12px;">${esc((h.started_at || '').slice(0,19).replace('T',' '))}</td>
+      <td><b>${esc(h.profile_name)}</b></td>
+      <td style="font-size:12px;"><code>${esc(h.source_spec)}</code> → <code>${esc(h.dest_spec)}</code></td>
+      <td><span class="tag ${h.status==='success'?'tag-ok':(h.status==='running'?'tag-run':'tag-err')}">${esc(h.status)}</span></td>
+      <td style="font-size:12px;">${esc(h.summary || '')}</td>
+      <td><button class="btn btn-sm" onclick='viewHistoryLog(${JSON.stringify(h.id)})'>📄 Log</button></td>
     </tr>
   `).join('');
+}
+
+async function viewHistoryLog(jobId) {
+  try {
+    const r = await api(`/api/history/${encodeURIComponent(jobId)}`);
+    const it = r.item;
+    document.getElementById('logModalTitle').textContent = `📄 Run Log — ${it.profile_name}`;
+    document.getElementById('logModalMeta').innerHTML =
+      `Status: <b>${esc(it.status)}</b> • Started: ${esc((it.started_at||'').slice(0,19).replace('T',' '))} • Files: ${it.files_transferred || 0} • Data: ${fmtBytes(it.bytes_transferred)}<br/>` +
+      `<code>${esc(it.source_spec)}</code> → <code>${esc(it.dest_spec)}</code>`;
+    document.getElementById('logModalBody').textContent = it.log_tail || it.summary || '(No log lines recorded)';
+    document.getElementById('logModal').classList.add('open');
+  } catch (e) { toast(`Error: ${e.message}`); }
 }
 
 function switchBottomTab(tab) {
@@ -1119,9 +1677,7 @@ function switchMainTab(tab) {
   document.getElementById('mainTabOs').classList.toggle('active', tab === 'os');
   document.getElementById('syncWorkspace').style.display = tab === 'sync' ? 'block' : 'none';
   document.getElementById('osWorkspace').style.display = tab === 'os' ? 'block' : 'none';
-  if (tab === 'os') {
-    loadUrBackupConfigAndStatus();
-  }
+  if (tab === 'os') loadUrBackupConfigAndStatus();
 }
 
 function fmtEpoch(ts) {
@@ -1178,7 +1734,7 @@ function renderUrBackupStatus(r) {
     badge.className = 'tag tag-err'; badge.textContent = 'NOT CONNECTED';
     ver.textContent = '';
     hint.style.display = 'block';
-    hint.innerHTML = `<b>UrBackup Server not reachable at ${r.url}</b> (${r.error || 'offline'}).<br/>To run UrBackup Server separately (AGPLv3) via Docker: <code>docker run -d --name urbackup --network host -v urbackup_db:/var/urbackup -v /path/to/backups:/backups uroni/urbackup-server:latest</code>`;
+    hint.innerHTML = `<b>UrBackup Server not reachable at ${esc(r.url)}</b> (${esc(r.error || 'offline')}).<br/>To run UrBackup Server separately (AGPLv3) via Docker: <code>docker run -d --name urbackup --network host -v urbackup_db:/var/urbackup -v /path/to/backups:/backups uroni/urbackup-server:latest</code>`;
     tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">Connect a running UrBackup Server above to manage live OS image backups.</td></tr>`;
     document.getElementById('ubProgressCard').style.display = 'none';
     return;
@@ -1195,7 +1751,7 @@ function renderUrBackupStatus(r) {
     document.getElementById('ubProgressBody').innerHTML = prog.map(p => `
       <div style="margin-bottom:8px;">
         <div class="row" style="justify-content:space-between; font-size:13px;">
-          <b>${p.name || 'Client'} — ${p.action || 'Backup'}</b>
+          <b>${esc(p.name || 'Client')} — ${esc(p.action || 'Backup')}</b>
           <span>${p.pcdone ?? 0}%</span>
         </div>
         <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(100, Number(p.pcdone||0))}%"></div></div>
@@ -1211,14 +1767,14 @@ function renderUrBackupStatus(r) {
   }
   tb.innerHTML = r.clients.map(c => `
     <tr>
-      <td><b>${c.name}</b><div style="font-size:11px; color:var(--muted);">${c.os_version || ''} ${c.ip ? '• ' + c.ip : ''}</div></td>
+      <td><b>${esc(c.name)}</b><div style="font-size:11px; color:var(--muted);">${esc(c.os_version || '')} ${c.ip ? '• ' + esc(c.ip) : ''}</div></td>
       <td><span class="tag ${c.online ? 'tag-ok' : 'tag-warn'}">${c.online ? 'ONLINE' : 'OFFLINE'}</span></td>
-      <td style="font-size:12px;">${fmtEpoch(c.lastbackup_image)}</td>
-      <td style="font-size:12px;">${fmtEpoch(c.lastbackup)}</td>
+      <td style="font-size:12px;">${esc(fmtEpoch(c.lastbackup_image))}</td>
+      <td style="font-size:12px;">${esc(fmtEpoch(c.lastbackup))}</td>
       <td class="row" style="flex-wrap:wrap;">
-        <button class="btn btn-sm btn-primary" onclick="triggerUrBackup(${c.id}, 'full_image')">💿 Full OS Image</button>
-        <button class="btn btn-sm" onclick="triggerUrBackup(${c.id}, 'incr_image')">⚡ Incr OS</button>
-        <button class="btn btn-sm btn-green" onclick="triggerUrBackup(${c.id}, 'incr_file')">📄 File Backup</button>
+        <button class="btn btn-sm btn-primary" onclick="triggerUrBackup(${Number(c.id)}, 'full_image')">💿 Full OS Image</button>
+        <button class="btn btn-sm" onclick="triggerUrBackup(${Number(c.id)}, 'incr_image')">⚡ Incr OS</button>
+        <button class="btn btn-sm btn-green" onclick="triggerUrBackup(${Number(c.id)}, 'incr_file')">📄 File Backup</button>
       </td>
     </tr>
   `).join('');
@@ -1231,9 +1787,9 @@ async function addUrBackupClient() {
     const r = await api('/api/urbackup/clients/add', { method: 'POST', body: JSON.stringify({ client_name: name }) });
     const box = document.getElementById('ubNewClientResult');
     box.style.display = 'block';
-    box.innerHTML = `<b>✓ Client "${r.client_name}" added!</b> Download pre-configured client installer:
-      <a href="${r.windows_download_url}" target="_blank" class="btn btn-sm btn-primary" style="text-decoration:none; margin-left:6px;">⬇ Windows Installer</a>
-      <a href="${r.linux_download_url}" target="_blank" class="btn btn-sm btn-green" style="text-decoration:none; margin-left:6px;">⬇ Linux Installer</a>`;
+    box.innerHTML = `<b>✓ Client "${esc(r.client_name)}" added!</b> Download pre-configured client installer:
+      <a href="${esc(r.windows_download_url)}" target="_blank" class="btn btn-sm btn-primary" style="text-decoration:none; margin-left:6px;">⬇ Windows Installer</a>
+      <a href="${esc(r.linux_download_url)}" target="_blank" class="btn btn-sm btn-green" style="text-decoration:none; margin-left:6px;">⬇ Linux Installer</a>`;
     document.getElementById('ubNewClientName').value = '';
     await loadUrBackupStatus();
   } catch (e) { toast(`Error: ${e.message}`); }
@@ -1261,7 +1817,8 @@ async function loadBootstrap() {
   const b = await api('/api/bootstrap');
   state.hostname = b.hostname || 'This Computer';
   state.defaultLocalPath = b.default_local_path || '/';
-  document.getElementById('rcloneVerPill').innerHTML = `Engine: <b>${b.rclone_version}</b>`;
+  if (b.version) document.getElementById('appVerBadge').textContent = 'v' + b.version;
+  document.getElementById('rcloneVerPill').innerHTML = `Engine: <b>${esc(b.rclone_version)}</b>`;
   state.remotes = b.remotes;
   state.presets = b.local_presets;
   const srcInp = document.getElementById('srcPath');
@@ -1271,10 +1828,19 @@ async function loadBootstrap() {
   populateSelects();
 }
 
+async function checkRunningJobOnLoad() {
+  try {
+    const r = await api('/api/jobs/active');
+    const running = (r.jobs || []).find(j => j.status === 'running');
+    if (running) trackJob(running.job_id);
+  } catch (_) {}
+}
+
 async function loadAll() {
   await loadBootstrap();
   await loadProfiles();
   await loadHistory();
+  await checkRunningJobOnLoad();
 }
 
 (async () => {
