@@ -2,7 +2,10 @@
 data/
 dist/
 build_deb/
+build_rpm/
+build_win/
 build_multi/
+bin/
 rclone
 rclone.exe
 __pycache__/
@@ -12,4 +15,6 @@ __pycache__/
 *.db-shm
 *.db-wal
 *.deb
+*.rpm
+*.msi
 .DS_Store

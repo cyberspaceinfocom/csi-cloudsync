@@ -1,0 +1,85 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="CSI CloudSync"
+    Manufacturer="Cyber Space Infocom"
+    Version="$(var.AppVersion).0"
+    UpgradeCode="9F4E8B21-6C7A-4D53-A1E9-2B8D4F6C3A10"
+    Scope="perMachine"
+    Compressed="yes">
+
+    <SummaryInformation
+      Description="CSI CloudSync — Dual-Pane Visual Universal Backup &amp; Sync Web App"
+      Manufacturer="Cyber Space Infocom" />
+
+    <MajorUpgrade
+      AllowSameVersionUpgrades="yes"
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/cyberspaceinfocom/csi-cloudsync" />
+    <Property Id="ARPURLINFOABOUT" Value="https://www.cyberspaceinfocom.com" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="CSI CloudSync" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="CSI CloudSync" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="CSI CloudSync" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.AppSourceDir)\**" />
+    </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <Component Id="StartMenuShortcut" Guid="A41C7D92-3E85-4F12-B6C0-7D9E1A3F5B22" Directory="ApplicationProgramsFolder">
+      <Shortcut
+        Id="ApplicationStartMenuShortcut"
+        Name="CSI CloudSync"
+        Description="Launch CSI CloudSync Dual-Pane Backup &amp; Sync"
+        Target="[INSTALLFOLDER]CSI-CloudSync.exe"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="AppIcon.ico" />
+      <RemoveFolder Id="CleanApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\Cyber Space Infocom\CSI CloudSync"
+        Name="StartMenuInstalled"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Guid="C82E5F14-7B93-4A68-9D31-5E2B8C4A6F90" Directory="DesktopFolder">
+      <Shortcut
+        Id="ApplicationDesktopShortcut"
+        Name="CSI CloudSync"
+        Description="Launch CSI CloudSync Dual-Pane Backup &amp; Sync"
+        Target="[INSTALLFOLDER]CSI-CloudSync.exe"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="AppIcon.ico" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\Cyber Space Infocom\CSI CloudSync"
+        Name="DesktopShortcutInstalled"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+  </Fragment>
+</Wix>

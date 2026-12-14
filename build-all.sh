@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.9.0}"
+VERSION="${1:-1.10.0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="${SCRIPT_DIR}/dist"
 WORK_DIR="${SCRIPT_DIR}/build_multi"
 mkdir -p "${DIST_DIR}" "${WORK_DIR}"
 rm -rf "${WORK_DIR:?}"/*
 
-echo "=== [1/4] Building Linux .deb (amd64) ==="
+echo "=== [1/5] Building Linux .deb (amd64) ==="
 bash "${SCRIPT_DIR}/build-deb.sh" "${VERSION}"
 
-echo "=== [2/4] Building Windows 64-bit package (with bundled rclone.exe) ==="
+echo "=== [2/5] Building Linux .rpm (x86_64) ==="
+if command -v rpmbuild >/dev/null 2>&1; then
+  bash "${SCRIPT_DIR}/build-rpm.sh" "${VERSION}"
+else
+  echo "[skip] rpmbuild not installed locally (install with: sudo apt install rpm)"
+fi
+
+echo "=== [3/5] Building Windows 64-bit portable ZIP (with bundled rclone.exe) ==="
 WIN_DIR="${WORK_DIR}/CSI-CloudSync-Windows-${VERSION}"
 mkdir -p "${WIN_DIR}/templates" "${WIN_DIR}/bin"
 cp "${SCRIPT_DIR}/app.py" "${WIN_DIR}/app.py"
@@ -260,12 +267,12 @@ MACEOF
   (cd "${WORK_DIR}" && zip -qr "${DIST_DIR}/csi-cloudsync_${VERSION}_macos_${ARCH}.zip" "CSI-CloudSync-macOS-${ARCH}-${VERSION}")
 }
 
-echo "=== [3/4] Building macOS Apple Silicon (arm64) .app bundle ==="
+echo "=== [4/5] Building macOS Apple Silicon (arm64) .app bundle ==="
 build_macos "arm64"
 
-echo "=== [4/4] Building macOS Intel (amd64) .app bundle ==="
+echo "=== [5/5] Building macOS Intel (amd64) .app bundle ==="
 build_macos "amd64"
 
 rm -rf "${WORK_DIR}"
 echo "=== ALL PACKAGES BUILT ==="
-ls -lh "${DIST_DIR}"/csi-cloudsync_"${VERSION}"_*
+ls -lh "${DIST_DIR}"/csi-cloudsync*"${VERSION}"*

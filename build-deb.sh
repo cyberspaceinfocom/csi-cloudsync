@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="csi-cloudsync"
-VERSION="${1:-1.9.0}"
+VERSION="${1:-1.10.0}"
 ARCH="amd64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_ROOT="${SCRIPT_DIR}/build_deb/${APP_NAME}_${VERSION}_${ARCH}"
@@ -17,6 +17,7 @@ mkdir -p \
   "${BUILD_ROOT}/lib/systemd/system" \
   "${BUILD_ROOT}/usr/bin" \
   "${BUILD_ROOT}/usr/share/applications" \
+  "${BUILD_ROOT}/usr/share/icons/hicolor/256x256/apps" \
   "${BUILD_ROOT}/usr/share/doc/${APP_NAME}" \
   "${DIST_DIR}"
 
@@ -29,6 +30,9 @@ cp "${SCRIPT_DIR}/NOTICE" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/NOTICE"
 cp "${SCRIPT_DIR}/NOTICE" "${BUILD_ROOT}/opt/${APP_NAME}/NOTICE"
 cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${BUILD_ROOT}/usr/share/doc/${APP_NAME}/THIRD-PARTY-LICENSES.txt"
 cp "${SCRIPT_DIR}/THIRD-PARTY-LICENSES.txt" "${BUILD_ROOT}/opt/${APP_NAME}/THIRD-PARTY-LICENSES.txt"
+if [ -f "${SCRIPT_DIR}/assets/csi-cloudsync.png" ]; then
+  cp "${SCRIPT_DIR}/assets/csi-cloudsync.png" "${BUILD_ROOT}/usr/share/icons/hicolor/256x256/apps/${APP_NAME}.png"
+fi
 
 echo "[2/5] Bundling rclone binary..."
 if [ -x "${SCRIPT_DIR}/rclone" ]; then
@@ -99,7 +103,7 @@ cat > "${BUILD_ROOT}/usr/share/applications/csi-cloudsync.desktop" << 'EOF'
 Name=CSI CloudSync
 Comment=Dual-Pane Visual Cloud & Network Backup Web UI (rclone)
 Exec=/usr/bin/csi-cloudsync
-Icon=folder-sync
+Icon=csi-cloudsync
 Terminal=false
 Type=Application
 Categories=Utility;System;Network;
@@ -189,8 +193,30 @@ fi
 EOF
 chmod 755 "${BUILD_ROOT}/DEBIAN/prerm"
 
+cat > "${BUILD_ROOT}/DEBIAN/postrm" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+fi
+case "${1:-}" in
+  remove|purge)
+    rm -rf /opt/csi-cloudsync/venv /opt/csi-cloudsync/__pycache__
+    rmdir /opt/csi-cloudsync 2>/dev/null || true
+    ;;
+esac
+if [ "${1:-}" = "purge" ]; then
+  rm -rf /etc/csi-cloudsync
+fi
+EOF
+chmod 755 "${BUILD_ROOT}/DEBIAN/postrm"
+
 echo "[5/5] Building Debian package..."
-chmod 755 "${BUILD_ROOT}/DEBIAN"
+find "${BUILD_ROOT}" -type d -exec chmod 755 {} +
+find "${BUILD_ROOT}" -type f ! -perm /111 -exec chmod 644 {} +
+chmod 755 "${BUILD_ROOT}/opt/${APP_NAME}/bin/rclone" "${BUILD_ROOT}/opt/${APP_NAME}/run.sh" "${BUILD_ROOT}/usr/bin/csi-cloudsync"
+chmod 755 "${BUILD_ROOT}/DEBIAN" "${BUILD_ROOT}/DEBIAN/postinst" "${BUILD_ROOT}/DEBIAN/prerm" "${BUILD_ROOT}/DEBIAN/postrm"
+chmod 644 "${BUILD_ROOT}/DEBIAN/control"
 dpkg-deb --root-owner-group --build "${BUILD_ROOT}" "${OUT_DEB}"
 rm -rf "${SCRIPT_DIR}/build_deb"
 ls -lh "${OUT_DEB}"

@@ -36,9 +36,11 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
+APP_VERSION = "1.10.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
-APP_DIR = Path(__file__).resolve().parent
+APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+EXE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else APP_DIR
 
 
 def _default_data_dir() -> Path:
@@ -55,6 +57,7 @@ def _find_rclone_bin() -> str:
     for cand in (
         os.getenv("RCLONE_BIN"),
         str(APP_DIR / "bin" / exe),
+        str(EXE_DIR / "bin" / exe),
         str(Path("/opt/csi-cloudsync/bin") / exe),
         str(Path("/usr/local/bin") / exe),
         shutil.which("rclone"),
@@ -1575,7 +1578,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.9.0",
+        "version": APP_VERSION,
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -2228,7 +2231,7 @@ def _profile_row_to_csisync(row: dict[str, Any]) -> dict[str, Any]:
         batch_items = row["batch_items"]
     return {
         "format": "csi-cloudsync-task",
-        "version": "1.9.0",
+        "version": APP_VERSION,
         "exported_at": _utc_now(),
         "task": {
             "id": str(row.get("id", "")),
@@ -2261,7 +2264,7 @@ def _profile_row_to_csisync(row: dict[str, Any]) -> dict[str, Any]:
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.9.0", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": APP_VERSION, "profiles": rows}
 
 
 @app.get("/api/profiles/{pid}/csisync", dependencies=[Depends(require_auth)])

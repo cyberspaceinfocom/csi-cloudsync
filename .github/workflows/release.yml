@@ -1,0 +1,121 @@
+name: Build & Release All Installers
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number to stamp into packages (e.g. 1.10.0)'
+        required: false
+        default: '1.10.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-and-portable:
+    name: Build Linux (.deb, .rpm) & Portable Packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version || '1.10.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Linux packaging tools (rpm, zip, unzip)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm zip unzip curl
+
+      - name: Build .deb, .rpm, Windows portable .zip, and macOS .zip bundles
+        run: bash build-all.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Upload Linux & portable packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: csi-cloudsync-linux-and-portable
+          path: dist/*
+
+  build-windows-installers:
+    name: Build Windows Installers (.exe Setup & .msi)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $v = $env:GITHUB_REF_NAME -replace '^v', ''
+          } else {
+            $v = "${{ inputs.version }}"
+            if ([string]::IsNullOrWhiteSpace($v)) { $v = "1.10.0" }
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup .NET 8 SDK (for WiX v5)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.x'
+
+      - name: Install NSIS and WiX Toolset v5
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          dotnet tool install --global wix --version 5.0.2
+          "$HOME\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Build Windows .exe (NSIS) & .msi (WiX) installers
+        shell: pwsh
+        run: |
+          .\packaging\windows\build-windows-installers.ps1 -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: csi-cloudsync-windows-installers
+          path: |
+            dist/*.exe
+            dist/*.msi
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux-and-portable, build-windows-installers]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release with all OS installers
+        uses: softprops/action-gh-release@v2
+        with:
+          name: CSI CloudSync ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*
