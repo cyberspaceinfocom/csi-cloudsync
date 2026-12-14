@@ -234,6 +234,13 @@
   </div>
 
   <div class="wrap">
+    <!-- MAIN MODE NAVIGATION -->
+    <div class="tabs" style="margin-bottom:16px;">
+      <div class="tab active" id="mainTabSync" onclick="switchMainTab('sync')">⇄ File &amp; Cloud Sync (rclone)</div>
+      <div class="tab" id="mainTabOs" onclick="switchMainTab('os')">🖥️ Live OS Image Backup (UrBackup)</div>
+    </div>
+
+    <div id="syncWorkspace">
     <!-- DUAL-PANE VISUAL SYNC WORKSPACE -->
     <div class="card">
       <div class="card-title">
@@ -403,6 +410,64 @@
         </div>
       </div>
     </div>
+    </div><!-- /syncWorkspace -->
+
+    <!-- LIVE OS IMAGE BACKUP WORKSPACE (URBACKUP API INTEGRATION) -->
+    <div id="osWorkspace" style="display:none;">
+      <div class="card">
+        <div class="card-title">
+          <span>🖥️ Live OS Image &amp; PC Backup Server (UrBackup Integration)</span>
+          <div class="row">
+            <span id="ubStatusBadge" class="tag tag-warn">CHECKING...</span>
+            <button class="btn btn-sm btn-green" onclick="syncUrBackupToCloud()">☁️ Sync OS Images → Cloud</button>
+            <a id="ubOpenAdminLink" href="http://127.0.0.1:55414" target="_blank" class="btn btn-sm" style="text-decoration:none;">↗ Open UrBackup Admin</a>
+          </div>
+        </div>
+        <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">
+          Connects via HTTP API to your local or remote <b>UrBackup Server</b> (separate AGPLv3 service) for live Windows/Linux OS disk image backups, then lets you sync those OS images to OneDrive, Google Drive, S3, or NAS with 1 click.
+        </p>
+        <div class="extra-opts" style="grid-template-columns: 2fr 1fr 1fr 2fr;">
+          <div><label>UrBackup Server URL</label><input id="ubUrl" value="http://127.0.0.1:55414" /></div>
+          <div><label>Admin User (optional)</label><input id="ubUser" placeholder="Blank if no password" /></div>
+          <div><label>Password (optional)</label><input id="ubPass" type="password" placeholder="Optional" /></div>
+          <div><label>OS Image Backup Folder (for Cloud Sync)</label><input id="ubDir" placeholder="/mnt/.../urbackup" /></div>
+        </div>
+        <div class="row" style="margin-top:10px; justify-content:space-between; flex-wrap:wrap;">
+          <div class="row">
+            <button class="btn btn-primary btn-sm" onclick="saveUrBackupConfig()">💾 Save &amp; Connect</button>
+            <button class="btn btn-sm" onclick="loadUrBackupStatus()">↻ Refresh Clients</button>
+          </div>
+          <div class="row">
+            <input id="ubNewClientName" style="width:220px;" placeholder="New PC name (e.g. Office-PC-01)" />
+            <button class="btn btn-green btn-sm" onclick="addUrBackupClient()">+ Add PC / Server</button>
+          </div>
+        </div>
+        <div id="ubNewClientResult" style="display:none; margin-top:10px; padding:10px; background:var(--panel-2); border:1px solid var(--green); border-radius:8px; font-size:13px;"></div>
+        <div id="ubOfflineHint" style="display:none; margin-top:12px; padding:12px; background:var(--panel-2); border:1px solid var(--amber); border-radius:8px; font-size:12px; color:var(--muted);"></div>
+      </div>
+
+      <div id="ubProgressCard" class="card" style="display:none;">
+        <div class="card-title"><span>⚡ Active Live OS / File Backups</span></div>
+        <div id="ubProgressBody"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>💻 Connected PCs &amp; Servers (Live OS Image + File Backup)</span>
+          <span id="ubVerInfo" style="font-size:12px; color:var(--muted);"></span>
+        </div>
+        <div style="overflow:auto;">
+          <table>
+            <thead>
+              <tr><th>PC / Server Name</th><th>Status</th><th>Last Live OS Image</th><th>Last File Backup</th><th>1-Click Backup Actions</th></tr>
+            </thead>
+            <tbody id="ubClientsBody">
+              <tr><td colspan="5" style="color:var(--muted);">Loading UrBackup clients...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div><!-- /osWorkspace -->
   </div>
 
   <!-- FOLDER BROWSER MODAL -->
@@ -1046,6 +1111,150 @@ function switchBottomTab(tab) {
   document.getElementById('profilesPane').style.display = tab === 'profiles' ? 'block' : 'none';
   document.getElementById('historyPane').style.display = tab === 'history' ? 'block' : 'none';
   if (tab === 'history') loadHistory();
+}
+
+// ---------- Live OS Image Backup (UrBackup Bridge) ----------
+function switchMainTab(tab) {
+  document.getElementById('mainTabSync').classList.toggle('active', tab === 'sync');
+  document.getElementById('mainTabOs').classList.toggle('active', tab === 'os');
+  document.getElementById('syncWorkspace').style.display = tab === 'sync' ? 'block' : 'none';
+  document.getElementById('osWorkspace').style.display = tab === 'os' ? 'block' : 'none';
+  if (tab === 'os') {
+    loadUrBackupConfigAndStatus();
+  }
+}
+
+function fmtEpoch(ts) {
+  if (!ts || Number(ts) <= 0) return 'Never';
+  try { return new Date(Number(ts) * 1000).toLocaleString(); } catch (_) { return String(ts); }
+}
+
+async function loadUrBackupConfigAndStatus() {
+  try {
+    const cfg = await api('/api/urbackup/config');
+    document.getElementById('ubUrl').value = cfg.url || 'http://127.0.0.1:55414';
+    document.getElementById('ubUser').value = cfg.username || '';
+    document.getElementById('ubPass').value = cfg.has_password ? '__UNCHANGED__' : '';
+    document.getElementById('ubDir').value = cfg.backup_dir || '';
+    document.getElementById('ubOpenAdminLink').href = cfg.url || 'http://127.0.0.1:55414';
+  } catch (_) {}
+  await loadUrBackupStatus();
+}
+
+async function saveUrBackupConfig() {
+  try {
+    const r = await api('/api/urbackup/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        url: document.getElementById('ubUrl').value.trim(),
+        username: document.getElementById('ubUser').value.trim(),
+        password: document.getElementById('ubPass').value,
+        backup_dir: document.getElementById('ubDir').value.trim(),
+      }),
+    });
+    renderUrBackupStatus(r);
+    toast(r.status === 'connected' ? '✓ Connected to UrBackup Server!' : `UrBackup offline: ${r.error}`);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function loadUrBackupStatus() {
+  try {
+    const r = await api('/api/urbackup/status');
+    renderUrBackupStatus(r);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+function renderUrBackupStatus(r) {
+  const badge = document.getElementById('ubStatusBadge');
+  const hint = document.getElementById('ubOfflineHint');
+  const ver = document.getElementById('ubVerInfo');
+  const tb = document.getElementById('ubClientsBody');
+  document.getElementById('ubOpenAdminLink').href = r.url || 'http://127.0.0.1:55414';
+  if (r.backup_dir && !document.getElementById('ubDir').value) {
+    document.getElementById('ubDir').value = r.backup_dir;
+  }
+
+  if (r.status !== 'connected') {
+    badge.className = 'tag tag-err'; badge.textContent = 'NOT CONNECTED';
+    ver.textContent = '';
+    hint.style.display = 'block';
+    hint.innerHTML = `<b>UrBackup Server not reachable at ${r.url}</b> (${r.error || 'offline'}).<br/>To run UrBackup Server separately (AGPLv3) via Docker: <code>docker run -d --name urbackup --network host -v urbackup_db:/var/urbackup -v /path/to/backups:/backups uroni/urbackup-server:latest</code>`;
+    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">Connect a running UrBackup Server above to manage live OS image backups.</td></tr>`;
+    document.getElementById('ubProgressCard').style.display = 'none';
+    return;
+  }
+
+  badge.className = 'tag tag-ok'; badge.textContent = 'CONNECTED';
+  ver.textContent = `UrBackup Server v${r.server_version || '?'} • ${r.clients.length} client(s)`;
+  hint.style.display = 'none';
+
+  const prog = r.progress || [];
+  const pCard = document.getElementById('ubProgressCard');
+  if (prog.length) {
+    pCard.style.display = 'block';
+    document.getElementById('ubProgressBody').innerHTML = prog.map(p => `
+      <div style="margin-bottom:8px;">
+        <div class="row" style="justify-content:space-between; font-size:13px;">
+          <b>${p.name || 'Client'} — ${p.action || 'Backup'}</b>
+          <span>${p.pcdone ?? 0}%</span>
+        </div>
+        <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.min(100, Number(p.pcdone||0))}%"></div></div>
+      </div>
+    `).join('');
+  } else {
+    pCard.style.display = 'none';
+  }
+
+  if (!r.clients.length) {
+    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No PCs added yet. Enter a PC name above and click <b>+ Add PC / Server</b> to get its 1-click installer.</td></tr>`;
+    return;
+  }
+  tb.innerHTML = r.clients.map(c => `
+    <tr>
+      <td><b>${c.name}</b><div style="font-size:11px; color:var(--muted);">${c.os_version || ''} ${c.ip ? '• ' + c.ip : ''}</div></td>
+      <td><span class="tag ${c.online ? 'tag-ok' : 'tag-warn'}">${c.online ? 'ONLINE' : 'OFFLINE'}</span></td>
+      <td style="font-size:12px;">${fmtEpoch(c.lastbackup_image)}</td>
+      <td style="font-size:12px;">${fmtEpoch(c.lastbackup)}</td>
+      <td class="row" style="flex-wrap:wrap;">
+        <button class="btn btn-sm btn-primary" onclick="triggerUrBackup(${c.id}, 'full_image')">💿 Full OS Image</button>
+        <button class="btn btn-sm" onclick="triggerUrBackup(${c.id}, 'incr_image')">⚡ Incr OS</button>
+        <button class="btn btn-sm btn-green" onclick="triggerUrBackup(${c.id}, 'incr_file')">📄 File Backup</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function addUrBackupClient() {
+  const name = document.getElementById('ubNewClientName').value.trim();
+  if (!name) return toast('Enter a PC or Server name first');
+  try {
+    const r = await api('/api/urbackup/clients/add', { method: 'POST', body: JSON.stringify({ client_name: name }) });
+    const box = document.getElementById('ubNewClientResult');
+    box.style.display = 'block';
+    box.innerHTML = `<b>✓ Client "${r.client_name}" added!</b> Download pre-configured client installer:
+      <a href="${r.windows_download_url}" target="_blank" class="btn btn-sm btn-primary" style="text-decoration:none; margin-left:6px;">⬇ Windows Installer</a>
+      <a href="${r.linux_download_url}" target="_blank" class="btn btn-sm btn-green" style="text-decoration:none; margin-left:6px;">⬇ Linux Installer</a>`;
+    document.getElementById('ubNewClientName').value = '';
+    await loadUrBackupStatus();
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function triggerUrBackup(clientId, backupType) {
+  try {
+    await api('/api/urbackup/backup', { method: 'POST', body: JSON.stringify({ client_id: clientId, backup_type: backupType }) });
+    toast(`Triggered ${backupType} backup!`);
+    setTimeout(loadUrBackupStatus, 1500);
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+function syncUrBackupToCloud() {
+  const dir = document.getElementById('ubDir').value.trim();
+  switchMainTab('sync');
+  document.getElementById('srcRemote').value = 'local';
+  if (dir) document.getElementById('srcPath').value = dir;
+  document.getElementById('profileNameInput').value = 'UrBackup OS Images → Cloud';
+  selectMode('copy');
+  toast('Loaded UrBackup OS Images folder as Source! Pick OneDrive / Google Drive on the Right and click Start Backup.');
 }
 
 async function loadBootstrap() {

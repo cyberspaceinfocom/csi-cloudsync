@@ -22,12 +22,20 @@ in THIRD-PARTY-LICENSES.txt):
 Trademark Disclaimer
 --------------------
 All third-party product names, logos, cloud service names, and brands
-referenced in this software or documentation — including Microsoft OneDrive,
+referenced in this software or documentation — including UrBackup, Microsoft OneDrive,
 SharePoint, Google Drive, Dropbox, Nextcloud, Amazon S3, Backblaze B2,
 Cloudflare R2, Windows, macOS, Ubuntu, Debian, and Linux — are the property
 of their respective trademark owners. Use of these names is strictly for
 interoperability identification and does not imply affiliation with,
 sponsorship by, or endorsement by their respective owners.
+
+External UrBackup Integration Note
+----------------------------------
+CSI CloudSync does NOT bundle, embed, or copy any UrBackup source code or
+binaries. The optional "Live OS Image Backup" tab communicates exclusively
+over HTTP JSON API with an independently installed UrBackup Server
+(which is separately licensed under AGPLv3 by its own authors). CSI CloudSync
+itself remains 100% licensed under the MIT License.
 
 No Warranty
 -----------

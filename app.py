@@ -20,12 +20,14 @@ import string
 import subprocess
 import sys
 import time
+import urllib.parse
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -225,6 +227,28 @@ def init_db() -> None:
                 log_tail TEXT DEFAULT ''
             )
             """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+
+
+def _get_setting(key: str, default: str = "") -> str:
+    with _db() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row else default
+
+
+def _set_setting(key: str, value: str) -> None:
+    with _db() as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
         )
 
 
@@ -874,7 +898,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.2.1",
+        "version": "1.3.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -1278,3 +1302,196 @@ async def delete_profile(pid: str) -> dict[str, Any]:
     with _db() as conn:
         conn.execute("DELETE FROM sync_profiles WHERE id = ?", (pid,))
     return {"status": "ok"}
+
+
+# ---------- Live OS Image Backup (External UrBackup Server HTTP API Bridge) ----------
+
+class UrBackupConfigRequest(BaseModel):
+    url: str = "http://127.0.0.1:55414"
+    username: str = ""
+    password: str = ""
+    backup_dir: str = ""
+
+
+class UrBackupAddClientRequest(BaseModel):
+    client_name: str = Field(..., min_length=2, max_length=64)
+
+
+class UrBackupTriggerRequest(BaseModel):
+    client_id: int
+    backup_type: str = Field(..., pattern="^(full_image|incr_image|full_file|incr_file)$")
+
+
+def _urbackup_settings() -> dict[str, str]:
+    default_dir = ""
+    for cand in (Path("/mnt"), Path("/media"), Path.home()):
+        if cand.exists():
+            try:
+                for ch in cand.iterdir():
+                    if (ch / "urbackup").is_dir():
+                        default_dir = str(ch / "urbackup")
+                        break
+            except Exception:
+                pass
+        if default_dir:
+            break
+    return {
+        "url": _get_setting("urbackup_url", os.getenv("URBACKUP_URL", "http://127.0.0.1:55414")).rstrip("/"),
+        "username": _get_setting("urbackup_user", os.getenv("URBACKUP_USER", "")),
+        "password": _get_setting("urbackup_pass", os.getenv("URBACKUP_PASS", "")),
+        "backup_dir": _get_setting("urbackup_backup_dir", default_dir),
+    }
+
+
+async def _urbackup_login(client: httpx.AsyncClient, base_url: str, username: str, password: str) -> str:
+    # 1. Try anonymous login when username is empty
+    if not username:
+        r = await client.post(f"{base_url}/x?a=login", data={"username": "", "password": ""})
+        r.raise_for_status()
+        d = r.json()
+        if d.get("success") and d.get("session"):
+            return str(d["session"])
+        raise RuntimeError("UrBackup server requires admin username & password.")
+
+    # 2. Salted PBKDF2/MD5 auth per UrBackup HTTP API specification
+    r_salt = await client.post(f"{base_url}/x?a=salt", data={"username": username})
+    r_salt.raise_for_status()
+    sdata = r_salt.json()
+    ses = str(sdata.get("ses", ""))
+    salt = str(sdata.get("salt", ""))
+    rnd = str(sdata.get("rnd", ""))
+    pbkdf2_rounds = int(sdata.get("pbkdf2_rounds", 0) or 0)
+    if not ses or not salt:
+        raise RuntimeError("Invalid UrBackup username or server did not return salt.")
+
+    pw_md5 = hashlib.md5((salt + password).encode("utf-8")).digest()
+    if pbkdf2_rounds > 0:
+        pw_hash = hashlib.pbkdf2_hmac("sha256", pw_md5, salt.encode("utf-8"), pbkdf2_rounds).hex()
+    else:
+        pw_hash = pw_md5.hex()
+    final_pw = hashlib.md5((rnd + pw_hash).encode("utf-8")).hexdigest()
+
+    r_login = await client.post(
+        f"{base_url}/x?a=login",
+        data={"username": username, "password": final_pw, "ses": ses},
+    )
+    r_login.raise_for_status()
+    ldata = r_login.json()
+    if not ldata.get("success"):
+        raise RuntimeError("UrBackup login failed — check username and password.")
+    return str(ldata.get("session") or ses)
+
+
+@app.get("/api/urbackup/config", dependencies=[Depends(require_auth)])
+async def get_urbackup_config() -> dict[str, Any]:
+    cfg = _urbackup_settings()
+    return {
+        "status": "ok",
+        "url": cfg["url"],
+        "username": cfg["username"],
+        "has_password": bool(cfg["password"]),
+        "backup_dir": cfg["backup_dir"],
+    }
+
+
+@app.post("/api/urbackup/config", dependencies=[Depends(require_auth)])
+async def save_urbackup_config(req: UrBackupConfigRequest) -> dict[str, Any]:
+    url = req.url.strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="UrBackup URL must start with http:// or https://")
+    _set_setting("urbackup_url", url)
+    _set_setting("urbackup_user", req.username.strip())
+    if req.password != "__UNCHANGED__":
+        _set_setting("urbackup_pass", req.password)
+    _set_setting("urbackup_backup_dir", req.backup_dir.strip())
+    return await get_urbackup_status()
+
+
+@app.get("/api/urbackup/status", dependencies=[Depends(require_auth)])
+async def get_urbackup_status() -> dict[str, Any]:
+    cfg = _urbackup_settings()
+    base_url = cfg["url"]
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            ses = await _urbackup_login(client, base_url, cfg["username"], cfg["password"])
+            st_r = await client.post(f"{base_url}/x?a=status", data={"ses": ses})
+            st_r.raise_for_status()
+            st_data = st_r.json()
+            pr_r = await client.post(f"{base_url}/x?a=progress", data={"ses": ses})
+            pr_data = pr_r.json() if pr_r.status_code == 200 else {}
+        clients = []
+        for c in st_data.get("status", []):
+            clients.append({
+                "id": c.get("id"),
+                "name": c.get("name"),
+                "ip": c.get("ip", ""),
+                "online": bool(c.get("online", False)),
+                "lastbackup": c.get("lastbackup", 0),
+                "lastbackup_image": c.get("lastbackup_image", 0),
+                "file_ok": bool(c.get("file_ok", False)),
+                "image_ok": bool(c.get("image_ok", False)),
+                "client_version": c.get("client_version_string", ""),
+                "os_version": c.get("os_simple", c.get("os_version_string", "")),
+            })
+        return {
+            "status": "connected",
+            "url": base_url,
+            "server_version": st_data.get("curr_version_str", ""),
+            "backup_dir": cfg["backup_dir"],
+            "clients": clients,
+            "progress": pr_data.get("progress", []),
+            "last_activities": pr_data.get("lastacts", [])[:10],
+        }
+    except Exception as exc:
+        return {
+            "status": "offline",
+            "url": base_url,
+            "backup_dir": cfg["backup_dir"],
+            "error": str(exc),
+            "clients": [],
+            "progress": [],
+        }
+
+
+@app.post("/api/urbackup/clients/add", dependencies=[Depends(require_auth)])
+async def urbackup_add_client(req: UrBackupAddClientRequest) -> dict[str, Any]:
+    cname = req.client_name.strip()
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$", cname):
+        raise HTTPException(status_code=400, detail="Client name must use letters, numbers, dot, _, -")
+    cfg = _urbackup_settings()
+    base_url = cfg["url"]
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            ses = await _urbackup_login(client, base_url, cfg["username"], cfg["password"])
+            r = await client.post(f"{base_url}/x?a=add_client", data={"ses": ses, "clientname": cname})
+            r.raise_for_status()
+            data = r.json()
+        cid = data.get("new_clientid") or data.get("clientid")
+        return {
+            "status": "ok",
+            "client_name": cname,
+            "client_id": cid,
+            "windows_download_url": f"{base_url}/x?a=download_client&lang=en&clientid={cid}&os=windows" if cid else base_url,
+            "linux_download_url": f"{base_url}/x?a=download_client&lang=en&clientid={cid}&os=linux" if cid else base_url,
+            "raw": data,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/urbackup/backup", dependencies=[Depends(require_auth)])
+async def urbackup_trigger_backup(req: UrBackupTriggerRequest) -> dict[str, Any]:
+    cfg = _urbackup_settings()
+    base_url = cfg["url"]
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            ses = await _urbackup_login(client, base_url, cfg["username"], cfg["password"])
+            r = await client.post(
+                f"{base_url}/x?a=start_backup",
+                data={"ses": ses, "start_client": str(req.client_id), "start_type": req.backup_type},
+            )
+            r.raise_for_status()
+            data = r.json()
+        return {"status": "ok", "result": data}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

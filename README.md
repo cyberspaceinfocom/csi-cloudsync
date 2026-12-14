@@ -7,6 +7,7 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 ## Features
 - **Zero-Friction Local Experience:** Opens directly with **no app login required** on your computer (`http://127.0.0.1:8091`) — sign in only when connecting your own cloud accounts. Optional password lock is supported via `CLOUDSYNC_PASSWORD` if exposing over a shared network.
 - **Dual-Pane Visual UI:** Source `⇄` Destination, Visual Folder Browser, auto-detected drives/folders (`C:\`, `D:\`, `/Volumes`, `/mnt`, `Home`), New Folder.
+- **Live OS Disk Image Backup Tab (External UrBackup Server API Integration):** Manage live Windows/Linux OS image backups, add PCs, download client installers, trigger Full/Incremental OS images, and 1-click sync OS image backups to OneDrive/Google Drive/S3 — via clean HTTP API without bundling any AGPLv3 code (CSI CloudSync remains 100% MIT).
 - **1-Click Cloud OAuth Login:** **Microsoft OneDrive** (Personal / Business / SharePoint), **Google Drive**, **Dropbox**.
 - **Remote PC / VPN / NAS / Cloud Connectors:** **SFTP / SSH**, **SMB / Windows Share**, **Nextcloud / WebDAV**, **FTP / FTPS**, **Amazon S3 / Backblaze B2 / Cloudflare R2**.
 - **3 Sync Modes:** Safe Backup (`Copy`), Exact `Mirror` (`Sync`), and `Two-Way Sync` (`Bisync`).
@@ -19,16 +20,16 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 Download the installer for your OS from **[GitHub Releases](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)**:
 
 ### 1. Windows 10 / 11 (64-bit)
-- Download **`csi-cloudsync_1.2.1_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
+- Download **`csi-cloudsync_1.3.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
 
 ### 2. macOS (Apple Silicon M1–M4 & Intel)
-- Download **`csi-cloudsync_1.2.1_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.2.1_macos_amd64.zip`** (Intel).
+- Download **`csi-cloudsync_1.3.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.3.0_macos_amd64.zip`** (Intel).
 - Extract and open **`CSI CloudSync.app`** (right-click → Open on first run). Run `Install-AutoStart.command` to auto-start on login.
 
 ### 3. Linux — Ubuntu / Debian / Linux Mint (`.deb`)
 ```bash
-wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.2.1/csi-cloudsync_1.2.1_amd64.deb
-sudo apt install ./csi-cloudsync_1.2.1_amd64.deb
+wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.3.0/csi-cloudsync_1.3.0_amd64.deb
+sudo apt install ./csi-cloudsync_1.3.0_amd64.deb
 ```
 
 ### 4. Docker Compose
@@ -41,7 +42,7 @@ docker compose up -d --build
 
 ## Build All Platform Packages From Source
 ```bash
-bash build-all.sh 1.2.1
+bash build-all.sh 1.3.0
 ```
 
 ## Open-Source License, Legal & Privacy
