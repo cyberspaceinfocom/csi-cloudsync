@@ -35,6 +35,10 @@ if (Test-Path $BundleDir) {
     Remove-Item -Recurse -Force $BundleDir
 }
 
+$TemplatesPath = Join-Path $RepoRoot "templates"
+$RclonePath = Join-Path $RepoRoot "bin\rclone.exe"
+$LauncherPath = Join-Path $RepoRoot "launcher.py"
+
 pyinstaller `
     --noconfirm `
     --clean `
@@ -45,8 +49,8 @@ pyinstaller `
     --distpath "$BuildDir" `
     --workpath (Join-Path $BuildDir "pyi_work") `
     --specpath (Join-Path $BuildDir "pyi_spec") `
-    --add-data "templates;templates" `
-    --add-binary "bin\rclone.exe;bin" `
+    --add-data "${TemplatesPath};templates" `
+    --add-binary "${RclonePath};bin" `
     --hidden-import "uvicorn.logging" `
     --hidden-import "uvicorn.loops" `
     --hidden-import "uvicorn.loops.auto" `
@@ -57,7 +61,11 @@ pyinstaller `
     --hidden-import "uvicorn.protocols.websockets.auto" `
     --hidden-import "uvicorn.lifespan" `
     --hidden-import "uvicorn.lifespan.on" `
-    launcher.py
+    "$LauncherPath"
+
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller build failed with exit code $LASTEXITCODE"
+}
 
 Copy-Item (Join-Path $RepoRoot "LICENSE") (Join-Path $BundleDir "LICENSE.txt") -Force
 Copy-Item (Join-Path $RepoRoot "NOTICE") (Join-Path $BundleDir "NOTICE.txt") -Force
