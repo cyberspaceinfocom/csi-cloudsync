@@ -32,10 +32,16 @@ def _load_env_file(path: Path) -> None:
         pass
 
 
-def _bootstrap_env() -> None:
+def _default_app_data_dir() -> Path:
     if os.name == "nt":
-        local_app = Path(os.getenv("LOCALAPPDATA") or str(Path.home()))
-        _load_env_file(local_app / "CSI-CloudSync" / "cloudsync.env")
+        return Path(os.getenv("LOCALAPPDATA") or str(Path.home())) / "CSI-CloudSync"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "CSI-CloudSync"
+    return Path.home() / ".local" / "share" / "csi-cloudsync"
+
+
+def _bootstrap_env() -> None:
+    _load_env_file(_default_app_data_dir() / "cloudsync.env")
     exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
     _load_env_file(exe_dir / "cloudsync.env")
 
@@ -61,7 +67,7 @@ def _ensure_stdio() -> None:
     if sys.stdout is not None and sys.stderr is not None:
         return
     try:
-        base = Path(os.getenv("LOCALAPPDATA") or str(Path.home())) / "CSI-CloudSync"
+        base = _default_app_data_dir()
         base.mkdir(parents=True, exist_ok=True)
         log_file = open(base / "cloudsync.log", "a", encoding="utf-8", buffering=1)
     except OSError:

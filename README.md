@@ -2,7 +2,7 @@
 
 **Dual-Pane Visual Universal Backup & Sync Web App powered by `rclone`.**
 
-Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows (`.exe`, `.msi`, `.zip`), Linux (`.deb`, `.rpm`), macOS (Apple Silicon & Intel), and Docker** — sync across **same PC, same LAN, remote networks, VPNs, and any cloud storage** with zero CLI commands.
+Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows (`.exe`, `.msi`, `.zip`), Linux (`.deb`, `.rpm`), macOS (`.dmg`, `.pkg`, `.zip` for Apple Silicon & Intel), and Docker** — sync across **same PC, same LAN, remote networks, VPNs, and any cloud storage** with zero CLI commands.
 
 ## Interface Preview
 ![CSI CloudSync Dual-Pane Workspace](assets/csi-cloudsync-ui.png)
@@ -34,14 +34,14 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows (`.
 Download the installer for your OS from **[GitHub Releases](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)**:
 
 ### 1. Windows 10 / 11 (64-bit)
-- **Recommended — Setup Installer (`.exe`):** Download **`csi-cloudsync_1.10.0_windows_x64_setup.exe`** and double-click to install (no Python required, bundles `rclone.exe`, adds Start Menu & Desktop shortcuts, `.csisync` file association, and clean uninstall in **Settings → Apps**).
-- **Enterprise / GPO Installer (`.msi`):** Download **`csi-cloudsync_1.10.0_windows_x64.msi`** (supports silent install: `msiexec /i csi-cloudsync_1.10.0_windows_x64.msi /qn` and clean uninstall: `msiexec /x csi-cloudsync_1.10.0_windows_x64.msi /qn`).
-- **Portable (`.zip`):** Download **`csi-cloudsync_1.10.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`**.
+- **Recommended — Setup Installer (`.exe`):** Download **`csi-cloudsync_1.11.0_windows_x64_setup.exe`** and double-click to install (no Python required, bundles `rclone.exe`, adds Start Menu & Desktop shortcuts, `.csisync` file association, and clean uninstall in **Settings → Apps**).
+- **Enterprise / GPO Installer (`.msi`):** Download **`csi-cloudsync_1.11.0_windows_x64.msi`** (supports silent install: `msiexec /i csi-cloudsync_1.11.0_windows_x64.msi /qn` and clean uninstall: `msiexec /x csi-cloudsync_1.11.0_windows_x64.msi /qn`).
+- **Portable (`.zip`):** Download **`csi-cloudsync_1.11.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`**.
 
 ### 2. Linux — Ubuntu / Debian / Linux Mint (`.deb`)
 ```bash
-wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.10.0/csi-cloudsync_1.10.0_amd64.deb
-sudo apt install ./csi-cloudsync_1.10.0_amd64.deb
+wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.11.0/csi-cloudsync_1.11.0_amd64.deb
+sudo apt install ./csi-cloudsync_1.11.0_amd64.deb
 
 # Clean uninstall:
 sudo apt remove csi-cloudsync      # keeps config/data
@@ -50,17 +50,18 @@ sudo apt purge csi-cloudsync       # also removes /etc/csi-cloudsync
 
 ### 3. Linux — Fedora / RHEL / Rocky / Alma / openSUSE (`.rpm`)
 ```bash
-wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.10.0/csi-cloudsync-1.10.0-1.x86_64.rpm
-sudo dnf install ./csi-cloudsync-1.10.0-1.x86_64.rpm
-# (on openSUSE: sudo zypper install ./csi-cloudsync-1.10.0-1.x86_64.rpm)
+wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.11.0/csi-cloudsync-1.11.0-1.x86_64.rpm
+sudo dnf install ./csi-cloudsync-1.11.0-1.x86_64.rpm
+# (on openSUSE: sudo zypper install ./csi-cloudsync-1.11.0-1.x86_64.rpm)
 
 # Clean uninstall:
 sudo dnf remove csi-cloudsync
 ```
 
 ### 4. macOS (Apple Silicon M1–M4 & Intel)
-- Download **`csi-cloudsync_1.10.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.10.0_macos_amd64.zip`** (Intel).
-- Extract and open **`CSI CloudSync.app`** (right-click → Open on first run). Run `Install-AutoStart.command` to auto-start on login.
+- **Recommended — Disk Image (`.dmg`):** Download **`csi-cloudsync_1.11.0_macos_arm64.dmg`** (Apple Silicon) or **`csi-cloudsync_1.11.0_macos_amd64.dmg`** (Intel) — zero Python required, just drag **`CSI CloudSync.app`** to **Applications** (uninstall by dragging to Trash).
+- **Installer Wizard (`.pkg`):** Download **`csi-cloudsync_1.11.0_macos_arm64.pkg`** or **`csi-cloudsync_1.11.0_macos_amd64.pkg`** — installs **`CSI CloudSync.app`** into `/Applications` and links `/usr/local/bin/csi-cloudsync` for CLI batch runs.
+- **Portable (`.zip`):** `csi-cloudsync_1.11.0_macos_arm64.zip` / `csi-cloudsync_1.11.0_macos_amd64.zip`.
 
 ### 5. Docker Compose
 ```bash
@@ -73,10 +74,13 @@ docker compose up -d --build
 ## Build All Platform Packages From Source
 ```bash
 # Linux (.deb, .rpm) + Windows portable .zip + macOS .zip:
-bash build-all.sh 1.10.0
+bash build-all.sh 1.11.0
+
+# macOS native installers (.dmg + .pkg) — run on macOS:
+bash packaging/macos/build-macos-installers.sh 1.11.0
 
 # Windows native installers (.exe NSIS + .msi WiX) — run in PowerShell on Windows:
-.\packaging\windows\build-windows-installers.ps1 -Version 1.10.0
+.\packaging\windows\build-windows-installers.ps1 -Version 1.11.0
 ```
 
 ## Open-Source License, Legal & Privacy

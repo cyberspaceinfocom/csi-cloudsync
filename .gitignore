@@ -4,6 +4,7 @@ dist/
 build_deb/
 build_rpm/
 build_win/
+build_macos_*/
 build_multi/
 bin/
 rclone
@@ -17,4 +18,6 @@ __pycache__/
 *.deb
 *.rpm
 *.msi
+*.dmg
+*.pkg
 .DS_Store
