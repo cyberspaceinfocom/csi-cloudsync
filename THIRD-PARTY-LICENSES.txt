@@ -40,11 +40,13 @@ THE SOFTWARE.
 ===============================================================================
 
 ===============================================================================
-3. Uvicorn, Starlette, HTTPX, HTTPCore (BSD-3-Clause License)
-   - Uvicorn   : Copyright © 2017-present, Encode OSS Ltd. All rights reserved.
-   - Starlette : Copyright © 2018, Encode OSS Ltd. All rights reserved.
-   - HTTPX     : Copyright © 2019, Encode OSS Ltd. All rights reserved.
-   - HTTPCore  : Copyright © 2020, Encode OSS Ltd. All rights reserved.
+3. Uvicorn, Starlette, HTTPX, HTTPCore, Cryptography (BSD-3-Clause License)
+   - Uvicorn      : Copyright © 2017-present, Encode OSS Ltd. All rights reserved.
+   - Starlette    : Copyright © 2018, Encode OSS Ltd. All rights reserved.
+   - HTTPX        : Copyright © 2019, Encode OSS Ltd. All rights reserved.
+   - HTTPCore     : Copyright © 2020, Encode OSS Ltd. All rights reserved.
+   - cryptography : Copyright (c) Individual contributors (Python Cryptographic Authority),
+                    dual-licensed under BSD-3-Clause and Apache-2.0
 ===============================================================================
 
 Redistribution and use in source and binary forms, with or without

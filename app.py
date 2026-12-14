@@ -1545,7 +1545,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -2060,7 +2060,7 @@ async def list_profiles() -> dict[str, Any]:
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.5.0", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": "1.6.0", "profiles": rows}
 
 
 @app.post("/api/profiles/import", dependencies=[Depends(require_auth)])
@@ -2459,23 +2459,29 @@ class SnapshotCreateRequest(BaseModel):
     repo_path: str
     label: str = "Snapshot"
     excludes: str = ""
+    password: str = ""
     cloud_remote: str = ""
     cloud_path: str = ""
 
 
 class SnapshotRepoRequest(BaseModel):
     repo_path: str
+    password: str = ""
 
 
 class SnapshotRestoreRequest(BaseModel):
     repo_path: str
     snapshot_id: str
     restore_path: str
+    password: str = ""
 
 
 class SnapshotPruneRequest(BaseModel):
     repo_path: str
-    keep_last: int = Field(default=5, ge=1, le=500)
+    keep_last: int = Field(default=5, ge=0, le=500)
+    keep_daily: int = Field(default=0, ge=0, le=365)
+    keep_weekly: int = Field(default=0, ge=0, le=260)
+    keep_monthly: int = Field(default=0, ge=0, le=120)
 
 
 class IntegrityCheckRequest(BaseModel):
@@ -2508,17 +2514,61 @@ def _snap_excluded(rel_path: str, patterns: list[str]) -> bool:
     return False
 
 
+def _get_aesgcm():
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        return AESGCM
+    except ImportError as exc:
+        raise RuntimeError("Install 'cryptography' package for AES-256-GCM encrypted snapshots") from exc
+
+
+def _derive_repo_key(repo_dir: Path, password: str, create_if_missing: bool = False) -> bytes:
+    AESGCM = _get_aesgcm()
+    meta_file = repo_dir / "repo_meta.json"
+    if meta_file.exists():
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        salt = bytes.fromhex(meta["salt_hex"])
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000, dklen=32)
+        if meta.get("key_check_hex"):
+            raw_chk = bytes.fromhex(meta["key_check_hex"])
+            try:
+                plain = AESGCM(key).decrypt(raw_chk[:12], raw_chk[12:], b"csi-repo-check")
+                if plain != b"CSI-CLOUDSYNC-REPO-OK":
+                    raise ValueError("Invalid snapshot repository password")
+            except Exception as exc:
+                raise ValueError("Invalid snapshot repository password") from exc
+        return key
+    if not create_if_missing:
+        raise ValueError("Repository encryption metadata (repo_meta.json) not found")
+    salt = secrets.token_bytes(16)
+    key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000, dklen=32)
+    nonce = secrets.token_bytes(12)
+    chk = nonce + AESGCM(key).encrypt(nonce, b"CSI-CLOUDSYNC-REPO-OK", b"csi-repo-check")
+    meta_file.write_text(
+        json.dumps({"encrypted": True, "cipher": "AES-256-GCM", "kdf": "PBKDF2-HMAC-SHA256-200k", "salt_hex": salt.hex(), "key_check_hex": chk.hex()}, indent=2),
+        encoding="utf-8",
+    )
+    return key
+
+
 def _create_dedup_snapshot_sync(
     src_dir: Path,
     repo_dir: Path,
     label: str,
     excludes: str,
+    password: str = "",
 ) -> dict[str, Any]:
     t0 = time.time()
     chunks_dir = repo_dir / "chunks"
     snaps_dir = repo_dir / "snapshots"
     chunks_dir.mkdir(parents=True, exist_ok=True)
     snaps_dir.mkdir(parents=True, exist_ok=True)
+
+    enc_key: bytes | None = None
+    aesgcm = None
+    if password.strip():
+        enc_key = _derive_repo_key(repo_dir, password, create_if_missing=True)
+        aesgcm = _get_aesgcm()(enc_key)
 
     ex_pats = [p.strip() for p in re.split(r"[,\n;]+", excludes or "") if p.strip()]
     snap_id = f"snap_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
@@ -2527,6 +2577,7 @@ def _create_dedup_snapshot_sync(
     stored_new_bytes = 0
     new_chunks = 0
     reused_chunks = 0
+    ext = ".ze" if enc_key else ".z"
 
     for root, dirnames, filenames in os.walk(src_dir):
         dirnames[:] = sorted([d for d in dirnames if not d.startswith(".")])
@@ -2548,20 +2599,29 @@ def _create_dedup_snapshot_sync(
                             break
                         f_size += len(buf)
                         raw_bytes += len(buf)
-                        h = hashlib.sha256(buf).hexdigest()
+                        h = (
+                            hmac.new(enc_key, buf, hashlib.sha256).hexdigest()
+                            if enc_key
+                            else hashlib.sha256(buf).hexdigest()
+                        )
                         f_chunks.append(h)
                         csub = chunks_dir / h[:2]
-                        cpath = csub / f"{h}.z"
+                        cpath = csub / f"{h}{ext}"
                         if cpath.exists():
                             reused_chunks += 1
                         else:
                             csub.mkdir(parents=True, exist_ok=True)
                             comp = zlib.compress(buf, level=6)
+                            if aesgcm is not None:
+                                nonce = secrets.token_bytes(12)
+                                payload = nonce + aesgcm.encrypt(nonce, comp, h.encode("ascii"))
+                            else:
+                                payload = comp
                             tmp_c = csub / f".{h}.tmp"
-                            tmp_c.write_bytes(comp)
+                            tmp_c.write_bytes(payload)
                             os.replace(tmp_c, cpath)
                             new_chunks += 1
-                            stored_new_bytes += len(comp)
+                            stored_new_bytes += len(payload)
                 files_manifest.append({
                     "path": rel,
                     "size": f_size,
@@ -2578,6 +2638,8 @@ def _create_dedup_snapshot_sync(
         "created_at": _utc_now(),
         "hostname": socket.gethostname(),
         "source_path": str(src_dir),
+        "encrypted": bool(enc_key),
+        "cipher": "AES-256-GCM" if enc_key else "none",
         "files_count": len(files_manifest),
         "raw_bytes": raw_bytes,
         "new_chunks": new_chunks,
@@ -2607,7 +2669,7 @@ def _list_dedup_snapshots_sync(repo_dir: Path) -> dict[str, Any]:
     if chunks_dir.exists():
         for root, _, files in os.walk(chunks_dir):
             for fn in files:
-                if fn.endswith(".z"):
+                if fn.endswith((".z", ".ze")):
                     chunk_count += 1
                     try:
                         repo_bytes += os.path.getsize(os.path.join(root, fn))
@@ -2616,13 +2678,42 @@ def _list_dedup_snapshots_sync(repo_dir: Path) -> dict[str, Any]:
     return {"snapshots": snaps, "chunk_count": chunk_count, "repo_bytes": repo_bytes}
 
 
-def _restore_dedup_snapshot_sync(repo_dir: Path, snap_id: str, restore_dir: Path) -> dict[str, Any]:
+def _read_chunk_verified(chunks_dir: Path, h: str, encrypted: bool, enc_key: bytes | None, aesgcm: Any) -> bytes:
+    ext = ".ze" if encrypted else ".z"
+    cpath = chunks_dir / h[:2] / f"{h}{ext}"
+    if not cpath.exists():
+        raise FileNotFoundError(f"Missing chunk {h}")
+    blob = cpath.read_bytes()
+    if encrypted:
+        if enc_key is None or aesgcm is None:
+            raise ValueError("Password required to decrypt encrypted snapshot")
+        comp = aesgcm.decrypt(blob[:12], blob[12:], h.encode("ascii"))
+        raw = zlib.decompress(comp)
+        if hmac.new(enc_key, raw, hashlib.sha256).hexdigest() != h:
+            raise ValueError(f"Corrupted encrypted chunk: {h}")
+        return raw
+    raw = zlib.decompress(blob)
+    if hashlib.sha256(raw).hexdigest() != h:
+        raise ValueError(f"Corrupted chunk detected: {h}")
+    return raw
+
+
+def _restore_dedup_snapshot_sync(repo_dir: Path, snap_id: str, restore_dir: Path, password: str = "") -> dict[str, Any]:
     if not re.match(r"^[A-Za-z0-9_-]{4,80}$", snap_id):
         raise ValueError("Invalid snapshot ID")
     sfile = repo_dir / "snapshots" / f"{snap_id}.json"
     if not sfile.exists():
         raise FileNotFoundError(f"Snapshot not found: {snap_id}")
     manifest = json.loads(sfile.read_text(encoding="utf-8"))
+    is_enc = bool(manifest.get("encrypted", False))
+    enc_key = None
+    aesgcm = None
+    if is_enc:
+        if not password.strip():
+            raise ValueError("This snapshot is AES-256-GCM encrypted — enter the snapshot password to restore")
+        enc_key = _derive_repo_key(repo_dir, password, create_if_missing=False)
+        aesgcm = _get_aesgcm()(enc_key)
+
     chunks_dir = repo_dir / "chunks"
     restore_dir.mkdir(parents=True, exist_ok=True)
     restored_files = 0
@@ -2635,45 +2726,46 @@ def _restore_dedup_snapshot_sync(repo_dir: Path, snap_id: str, restore_dir: Path
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "wb") as out_fh:
             for h in f.get("chunks", []):
-                cpath = chunks_dir / h[:2] / f"{h}.z"
-                if not cpath.exists():
-                    raise FileNotFoundError(f"Missing chunk {h}")
-                raw = zlib.decompress(cpath.read_bytes())
-                if hashlib.sha256(raw).hexdigest() != h:
-                    raise ValueError(f"Corrupted chunk detected: {h}")
+                raw = _read_chunk_verified(chunks_dir, h, is_enc, enc_key, aesgcm)
                 out_fh.write(raw)
                 restored_bytes += len(raw)
         restored_files += 1
-    return {"snapshot_id": snap_id, "restored_files": restored_files, "restored_bytes": restored_bytes, "restore_path": str(restore_dir)}
+    return {"snapshot_id": snap_id, "encrypted": is_enc, "restored_files": restored_files, "restored_bytes": restored_bytes, "restore_path": str(restore_dir)}
 
 
-def _verify_dedup_repo_sync(repo_dir: Path) -> dict[str, Any]:
+def _verify_dedup_repo_sync(repo_dir: Path, password: str = "") -> dict[str, Any]:
     snaps_dir = repo_dir / "snapshots"
     chunks_dir = repo_dir / "chunks"
-    referenced: set[str] = set()
+    ref_plain: set[str] = set()
+    ref_enc: set[str] = set()
     snap_count = 0
     if snaps_dir.exists():
         for sf in snaps_dir.glob("*.json"):
             m = json.loads(sf.read_text(encoding="utf-8"))
             snap_count += 1
+            target = ref_enc if m.get("encrypted") else ref_plain
             for f in m.get("files", []):
-                referenced.update(f.get("chunks", []))
+                target.update(f.get("chunks", []))
+    enc_key = None
+    aesgcm = None
+    if ref_enc:
+        if not password.strip():
+            raise ValueError("Repository contains AES-256-GCM encrypted snapshots — provide password to verify encrypted chunks")
+        enc_key = _derive_repo_key(repo_dir, password, create_if_missing=False)
+        aesgcm = _get_aesgcm()(enc_key)
+
     missing = 0
     corrupt = 0
     verified = 0
-    for h in referenced:
-        cpath = chunks_dir / h[:2] / f"{h}.z"
-        if not cpath.exists():
-            missing += 1
-            continue
-        try:
-            raw = zlib.decompress(cpath.read_bytes())
-            if hashlib.sha256(raw).hexdigest() != h:
-                corrupt += 1
-            else:
+    for is_enc, cset in ((False, ref_plain), (True, ref_enc)):
+        for h in cset:
+            try:
+                _read_chunk_verified(chunks_dir, h, is_enc, enc_key, aesgcm)
                 verified += 1
-        except Exception:
-            corrupt += 1
+            except FileNotFoundError:
+                missing += 1
+            except Exception:
+                corrupt += 1
     return {
         "status": "ok" if (missing == 0 and corrupt == 0) else "error",
         "snapshots_checked": snap_count,
@@ -2683,18 +2775,74 @@ def _verify_dedup_repo_sync(repo_dir: Path) -> dict[str, Any]:
     }
 
 
-def _prune_dedup_repo_sync(repo_dir: Path, keep_last: int) -> dict[str, Any]:
+def _prune_dedup_repo_sync(
+    repo_dir: Path,
+    keep_last: int = 5,
+    keep_daily: int = 0,
+    keep_weekly: int = 0,
+    keep_monthly: int = 0,
+) -> dict[str, Any]:
     snaps_dir = repo_dir / "snapshots"
     chunks_dir = repo_dir / "chunks"
     if not snaps_dir.exists():
-        return {"pruned_snapshots": 0, "pruned_chunks": 0, "freed_bytes": 0}
-    sfiles = sorted(snaps_dir.glob("*.json"), reverse=True)
-    keep = sfiles[:keep_last]
-    remove = sfiles[keep_last:]
-    for sf in remove:
+        return {"pruned_snapshots": 0, "pruned_chunks": 0, "freed_bytes": 0, "kept_snapshots": 0}
+    if keep_last <= 0 and keep_daily <= 0 and keep_weekly <= 0 and keep_monthly <= 0:
+        raise ValueError("Specify at least one retention count (keep_last, keep_daily, keep_weekly, or keep_monthly)")
+
+    entries: list[tuple[Path, dict[str, Any], datetime]] = []
+    for sf in sorted(snaps_dir.glob("*.json"), reverse=True):
+        try:
+            m = json.loads(sf.read_text(encoding="utf-8"))
+            dt = datetime.fromisoformat(m.get("created_at", "")).astimezone(timezone.utc)
+        except Exception:
+            m = {}
+            dt = datetime.fromtimestamp(sf.stat().st_mtime, tz=timezone.utc)
+        entries.append((sf, m, dt))
+    entries.sort(key=lambda x: x[2], reverse=True)
+
+    keep_set: set[Path] = set()
+    # 1. Keep Last N
+    for sf, _, _ in entries[:max(0, keep_last)]:
+        keep_set.add(sf)
+    # 2. GFS Daily (newest snapshot per distinct YYYY-MM-DD)
+    if keep_daily > 0:
+        seen_days: set[str] = set()
+        for sf, _, dt in entries:
+            dkey = dt.strftime("%Y-%m-%d")
+            if dkey not in seen_days:
+                seen_days.add(dkey)
+                keep_set.add(sf)
+                if len(seen_days) >= keep_daily:
+                    break
+    # 3. GFS Weekly (newest snapshot per distinct ISO YYYY-Www)
+    if keep_weekly > 0:
+        seen_weeks: set[str] = set()
+        for sf, _, dt in entries:
+            iso = dt.isocalendar()
+            wkey = f"{iso.year}-W{iso.week:02d}"
+            if wkey not in seen_weeks:
+                seen_weeks.add(wkey)
+                keep_set.add(sf)
+                if len(seen_weeks) >= keep_weekly:
+                    break
+    # 4. GFS Monthly (newest snapshot per distinct YYYY-MM)
+    if keep_monthly > 0:
+        seen_months: set[str] = set()
+        for sf, _, dt in entries:
+            mkey = dt.strftime("%Y-%m")
+            if mkey not in seen_months:
+                seen_months.add(mkey)
+                keep_set.add(sf)
+                if len(seen_months) >= keep_monthly:
+                    break
+
+    keep_files = [sf for sf, _, _ in entries if sf in keep_set]
+    remove_files = [sf for sf, _, _ in entries if sf not in keep_set]
+    for sf in remove_files:
         sf.unlink(missing_ok=True)
+
     referenced: set[str] = set()
-    for sf in keep:
+    for sf in keep_files:
         try:
             m = json.loads(sf.read_text(encoding="utf-8"))
             for f in m.get("files", []):
@@ -2706,9 +2854,12 @@ def _prune_dedup_repo_sync(repo_dir: Path, keep_last: int) -> dict[str, Any]:
     if chunks_dir.exists():
         for root, _, files in os.walk(chunks_dir):
             for fn in files:
-                if not fn.endswith(".z"):
+                if fn.endswith(".ze"):
+                    h = fn[:-3]
+                elif fn.endswith(".z"):
+                    h = fn[:-2]
+                else:
                     continue
-                h = fn[:-2]
                 if h not in referenced:
                     p = Path(root) / fn
                     try:
@@ -2717,7 +2868,12 @@ def _prune_dedup_repo_sync(repo_dir: Path, keep_last: int) -> dict[str, Any]:
                         pruned_chunks += 1
                     except OSError:
                         pass
-    return {"pruned_snapshots": len(remove), "pruned_chunks": pruned_chunks, "freed_bytes": freed_bytes, "kept_snapshots": len(keep)}
+    return {
+        "pruned_snapshots": len(remove_files),
+        "pruned_chunks": pruned_chunks,
+        "freed_bytes": freed_bytes,
+        "kept_snapshots": len(keep_files),
+    }
 
 
 @app.post("/api/snapshots/create", dependencies=[Depends(require_auth)])
@@ -2726,7 +2882,10 @@ async def api_snapshot_create(req: SnapshotCreateRequest) -> dict[str, Any]:
     repo = _is_allowed_local(req.repo_path)
     if not src.exists() or not src.is_dir():
         raise HTTPException(status_code=404, detail=f"Source folder not found: {src}")
-    snap = await asyncio.to_thread(_create_dedup_snapshot_sync, src, repo, req.label, req.excludes)
+    try:
+        snap = await asyncio.to_thread(_create_dedup_snapshot_sync, src, repo, req.label, req.excludes, req.password)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     cloud_job = None
     if req.cloud_remote.strip() and req.cloud_remote.strip() != "local":
         dst_spec = _build_spec(req.cloud_remote.strip(), req.cloud_path.strip() or f"Snapshots/{repo.name}")
@@ -2758,7 +2917,7 @@ async def api_snapshot_restore(req: SnapshotRestoreRequest) -> dict[str, Any]:
     repo = _is_allowed_local(req.repo_path)
     dest = _is_allowed_local(req.restore_path)
     try:
-        res = await asyncio.to_thread(_restore_dedup_snapshot_sync, repo, req.snapshot_id.strip(), dest)
+        res = await asyncio.to_thread(_restore_dedup_snapshot_sync, repo, req.snapshot_id.strip(), dest, req.password)
         return {"status": "ok", **res}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -2767,14 +2926,22 @@ async def api_snapshot_restore(req: SnapshotRestoreRequest) -> dict[str, Any]:
 @app.post("/api/snapshots/verify", dependencies=[Depends(require_auth)])
 async def api_snapshot_verify(req: SnapshotRepoRequest) -> dict[str, Any]:
     repo = _is_allowed_local(req.repo_path)
-    return await asyncio.to_thread(_verify_dedup_repo_sync, repo)
+    try:
+        return await asyncio.to_thread(_verify_dedup_repo_sync, repo, req.password)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/snapshots/prune", dependencies=[Depends(require_auth)])
 async def api_snapshot_prune(req: SnapshotPruneRequest) -> dict[str, Any]:
     repo = _is_allowed_local(req.repo_path)
-    res = await asyncio.to_thread(_prune_dedup_repo_sync, repo, req.keep_last)
-    return {"status": "ok", **res}
+    try:
+        res = await asyncio.to_thread(
+            _prune_dedup_repo_sync, repo, req.keep_last, req.keep_daily, req.keep_weekly, req.keep_monthly
+        )
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ---------- Backup Integrity Check (rclone check / cryptcheck) ----------
