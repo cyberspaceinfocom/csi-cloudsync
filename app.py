@@ -23,6 +23,7 @@ import sys
 import time
 import urllib.parse
 import uuid
+import zlib
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -162,9 +163,10 @@ def _discover_local_presets() -> list[dict[str, str]]:
 
 VALID_REMOTE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,39}$")
 
-# Active jobs & OAuth sessions in memory
+# Active jobs, OAuth sessions & cloud mounts in memory
 ACTIVE_JOBS: dict[str, dict[str, Any]] = {}
 OAUTH_SESSIONS: dict[str, dict[str, Any]] = {}
+ACTIVE_MOUNTS: dict[str, dict[str, Any]] = {}
 
 
 def _utc_now() -> str:
@@ -238,12 +240,24 @@ def init_db() -> None:
             )
             """
         )
-        # Safe additive migrations for v1.4.0 profile options
+        # Safe additive migrations for v1.4.0 & v1.5.0 profile options
         cols = {c[1] for c in conn.execute("PRAGMA table_info(sync_profiles)").fetchall()}
-        if "keep_versions" not in cols:
-            conn.execute("ALTER TABLE sync_profiles ADD COLUMN keep_versions INTEGER NOT NULL DEFAULT 0")
-        if "checksum" not in cols:
-            conn.execute("ALTER TABLE sync_profiles ADD COLUMN checksum INTEGER NOT NULL DEFAULT 0")
+        migrations = [
+            ("keep_versions", "INTEGER NOT NULL DEFAULT 0"),
+            ("checksum", "INTEGER NOT NULL DEFAULT 0"),
+            ("includes", "TEXT NOT NULL DEFAULT ''"),
+            ("min_size", "TEXT NOT NULL DEFAULT ''"),
+            ("max_size", "TEXT NOT NULL DEFAULT ''"),
+            ("max_age", "TEXT NOT NULL DEFAULT ''"),
+            ("transfers", "INTEGER NOT NULL DEFAULT 4"),
+            ("retention_days", "INTEGER NOT NULL DEFAULT 0"),
+            ("batch_items_json", "TEXT NOT NULL DEFAULT ''"),
+            ("pre_cmd", "TEXT NOT NULL DEFAULT ''"),
+            ("post_cmd", "TEXT NOT NULL DEFAULT ''"),
+        ]
+        for col_name, col_def in migrations:
+            if col_name not in cols:
+                conn.execute(f"ALTER TABLE sync_profiles ADD COLUMN {col_name} {col_def}")
 
 
 def _get_setting(key: str, default: str = "") -> str:
@@ -508,12 +522,12 @@ async def _watch_oauth_session(sid: str) -> None:
 
 # ---------- Sync runner ----------
 
-def _parse_excludes(excludes: str) -> list[str]:
+def _parse_pattern_flags(patterns: str, flag: str) -> list[str]:
     args: list[str] = []
-    for item in re.split(r"[,\n;]+", excludes or ""):
+    for item in re.split(r"[,\n;]+", patterns or ""):
         clean = item.strip()
         if clean:
-            args.extend(["--exclude", clean])
+            args.extend([flag, clean])
     return args
 
 
@@ -527,6 +541,11 @@ def _build_sync_args(
     bisync_resync: bool = False,
     keep_versions: bool = False,
     checksum: bool = False,
+    includes: str = "",
+    min_size: str = "",
+    max_size: str = "",
+    max_age: str = "",
+    transfers: int = 4,
 ) -> list[str]:
     if mode == "mirror":
         cmd = ["sync", source_spec, dest_spec]
@@ -537,19 +556,111 @@ def _build_sync_args(
     else:
         cmd = ["copy", source_spec, dest_spec]
 
-    cmd.extend(["--transfers", "4", "--checkers", "8", "--stats", "1s", "--use-json-log", "-v"])
+    t_cnt = max(1, min(16, int(transfers or 4)))
+    cmd.extend(["--transfers", str(t_cnt), "--checkers", str(max(8, t_cnt * 2)), "--stats", "1s", "--use-json-log", "-v"])
     if dry_run:
         cmd.append("--dry-run")
     if checksum:
         cmd.append("--checksum")
     if keep_versions and mode in ("copy", "mirror") and not dry_run:
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        bdir = f"{dest_spec.rstrip('/')}/_versions/{stamp}"
-        cmd.extend(["--backup-dir", bdir, "--exclude", "_versions/**"])
-    cmd.extend(_parse_excludes(excludes))
-    if bwlimit and re.match(r"^\d+(\.\d+)?[kKmMgG]?$", bwlimit.strip()):
+        clean_dst = dest_spec.rstrip("/\\")
+        bdir = f"{clean_dst}_versions/{stamp}" if not clean_dst.endswith(":") else f"{clean_dst}_versions/{stamp}"
+        cmd.extend(["--backup-dir", bdir])
+    inc_list = [p.strip() for p in re.split(r"[,\n;]+", includes or "") if p.strip()]
+    exc_list = [p.strip() for p in re.split(r"[,\n;]+", excludes or "") if p.strip()]
+    if inc_list and exc_list:
+        for pat in exc_list:
+            cmd.extend(["--filter", f"- {pat}"])
+        for pat in inc_list:
+            cmd.extend(["--filter", f"+ {pat}"])
+        cmd.extend(["--filter", "- *"])
+    elif inc_list:
+        for pat in inc_list:
+            cmd.extend(["--include", pat])
+    elif exc_list:
+        for pat in exc_list:
+            cmd.extend(["--exclude", pat])
+    if min_size and re.match(r"^\d+(\.\d+)?[bBkKmMgGtT]?$", min_size.strip()):
+        cmd.extend(["--min-size", min_size.strip()])
+    if max_size and re.match(r"^\d+(\.\d+)?[bBkKmMgGtT]?$", max_size.strip()):
+        cmd.extend(["--max-size", max_size.strip()])
+    if max_age and re.match(r"^\d+[smhdwySMHDWY]$", max_age.strip()):
+        cmd.extend(["--max-age", max_age.strip().lower()])
+    # Supports both simple speed (e.g. "10M") and rclone bandwidth timetables (e.g. "08:00,2M 22:00,off")
+    if bwlimit and re.match(r"^[0-9a-zA-Z.,:\s/-]+$", bwlimit.strip()):
         cmd.extend(["--bwlimit", bwlimit.strip()])
     return cmd
+
+
+async def _prune_old_versions(dest_remote: str, dest_path: str, retention_days: int, log_lines: list[str]) -> int:
+    """Auto-remove <dest>_versions/YYYY-MM-DD_HHMMSS folders older than retention_days."""
+    if retention_days <= 0:
+        return 0
+    cutoff = datetime.now() - timedelta(days=retention_days)
+    pruned = 0
+    try:
+        if dest_remote == "local":
+            base = str(_is_allowed_local(dest_path)).rstrip("/\\")
+            vroot = Path(f"{base}_versions")
+            if not vroot.exists():
+                return 0
+            for child in sorted(vroot.iterdir()):
+                if not child.is_dir():
+                    continue
+                if not re.match(r"^\d{4}-\d{2}-\d{2}_\d{6}$", child.name):
+                    continue
+                dt = datetime.strptime(child.name, "%Y-%m-%d_%H%M%S")
+                if dt < cutoff:
+                    shutil.rmtree(child, ignore_errors=True)
+                    pruned += 1
+        else:
+            clean_p = dest_path.strip().strip("/")
+            vspec = f"{dest_remote}:{clean_p}_versions" if clean_p else f"{dest_remote}:_versions"
+            rc, out, _ = await _run_rclone_cmd(["lsf", vspec, "--dirs-only"], timeout=30)
+            if rc != 0:
+                return 0
+            for line in out.splitlines():
+                name = line.strip().rstrip("/")
+                if re.match(r"^\d{4}-\d{2}-\d{2}_\d{6}$", name):
+                    dt = datetime.strptime(name, "%Y-%m-%d_%H%M%S")
+                    if dt < cutoff:
+                        rc2, _, _ = await _run_rclone_cmd(["purge", f"{vspec}/{name}"], timeout=60)
+                        if rc2 == 0:
+                            pruned += 1
+        if pruned:
+            log_lines.append(f"[RETENTION] Pruned {pruned} old version folder(s) older than {retention_days} days")
+    except Exception as exc:
+        log_lines.append(f"[RETENTION] Warning: {exc}")
+    return pruned
+
+
+async def _run_hook_cmd(cmd_str: str, label: str, log_lines: list[str]) -> int:
+    """Run optional Pre-Backup or Post-Backup command hook (Borgmatic/Duplicati style)."""
+    clean = (cmd_str or "").strip()
+    if not clean:
+        return 0
+    if os.getenv("CLOUDSYNC_DISABLE_HOOKS", "0") == "1":
+        log_lines.append(f"[{label}] Skipped (CLOUDSYNC_DISABLE_HOOKS=1)")
+        return 0
+    log_lines.append(f"[{label}] Running hook: {clean}")
+    try:
+        proc = await asyncio.create_subprocess_shell(
+            clean,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=300)
+        out_txt = out_b.decode("utf-8", "replace").strip()
+        if out_txt:
+            for ln in out_txt.splitlines()[-8:]:
+                log_lines.append(f"[{label}] {ln[:220]}")
+        rc = proc.returncode or 0
+        log_lines.append(f"[{label}] Finished with exit code {rc}")
+        return rc
+    except Exception as exc:
+        log_lines.append(f"[{label}] Hook error: {exc}")
+        return 1
 
 
 def _quick_scan_folder_info(source_remote: str, source_path: str) -> tuple[str, list[str], int]:
@@ -658,6 +769,11 @@ async def _run_single_rclone_into_batch(
     bwlimit: str,
     keep_versions: bool,
     checksum: bool,
+    includes: str = "",
+    min_size: str = "",
+    max_size: str = "",
+    max_age: str = "",
+    transfers: int = 4,
 ) -> int:
     source_spec = batch["source_spec"]
     dest_spec = batch["dest_spec"]
@@ -681,6 +797,11 @@ async def _run_single_rclone_into_batch(
         bisync_resync=bisync_resync,
         keep_versions=keep_versions,
         checksum=checksum,
+        includes=includes,
+        min_size=min_size,
+        max_size=max_size,
+        max_age=max_age,
+        transfers=transfers,
     )
     proc = await asyncio.create_subprocess_exec(
         RCLONE_BIN,
@@ -811,6 +932,14 @@ async def _execute_batch_job(
     bwlimit: str,
     keep_versions: bool = False,
     checksum: bool = False,
+    includes: str = "",
+    min_size: str = "",
+    max_size: str = "",
+    max_age: str = "",
+    transfers: int = 4,
+    retention_days: int = 0,
+    pre_cmd: str = "",
+    post_cmd: str = "",
 ) -> None:
     started_at = _utc_now()
     job = ACTIVE_JOBS[job_id]
@@ -829,6 +958,12 @@ async def _execute_batch_job(
 
     log_lines: list[str] = []
     any_error = False
+    if pre_cmd.strip():
+        pre_rc = await _run_hook_cmd(pre_cmd, "PRE-HOOK", log_lines)
+        job["logs"] = log_lines[-120:]
+        if pre_rc != 0:
+            any_error = True
+
     for idx, batch in enumerate(job["batches"]):
         if job.get("cancelled"):
             batch["phase"] = "cancelled"
@@ -836,10 +971,28 @@ async def _execute_batch_job(
             continue
         job["current_batch_index"] = idx + 1
         rc = await _run_single_rclone_into_batch(
-            job, batch, log_lines, excludes, bwlimit, keep_versions, checksum
+            job,
+            batch,
+            log_lines,
+            excludes,
+            bwlimit,
+            keep_versions,
+            checksum,
+            includes=includes,
+            min_size=min_size,
+            max_size=max_size,
+            max_age=max_age,
+            transfers=transfers,
         )
+        if rc == 0 and keep_versions and retention_days > 0 and not job.get("cancelled"):
+            await _prune_old_versions(batch["dest_remote"], batch["dest_path"], retention_days, log_lines)
+            job["logs"] = log_lines[-120:]
         if rc != 0 and not job.get("cancelled"):
             any_error = True
+
+    if post_cmd.strip() and not job.get("cancelled"):
+        await _run_hook_cmd(post_cmd, "POST-HOOK", log_lines)
+        job["logs"] = log_lines[-120:]
 
     if job.get("cancelled"):
         final_status = "cancelled"
@@ -899,6 +1052,14 @@ def _start_batch_sync_task(
     bwlimit: str = "",
     keep_versions: bool = False,
     checksum: bool = False,
+    includes: str = "",
+    min_size: str = "",
+    max_size: str = "",
+    max_age: str = "",
+    transfers: int = 4,
+    retention_days: int = 0,
+    pre_cmd: str = "",
+    post_cmd: str = "",
 ) -> dict[str, Any]:
     job_id = f"sync_{uuid.uuid4().hex[:10]}"
     batches: list[dict[str, Any]] = []
@@ -961,7 +1122,24 @@ def _start_batch_sync_task(
         "cancelled": False,
     }
     asyncio.create_task(
-        _execute_batch_job(job_id, profile_id, profile_name, batches, excludes, bwlimit, keep_versions, checksum)
+        _execute_batch_job(
+            job_id,
+            profile_id,
+            profile_name,
+            batches,
+            excludes,
+            bwlimit,
+            keep_versions,
+            checksum,
+            includes=includes,
+            min_size=min_size,
+            max_size=max_size,
+            max_age=max_age,
+            transfers=transfers,
+            retention_days=retention_days,
+            pre_cmd=pre_cmd,
+            post_cmd=post_cmd,
+        )
     )
     return {k: v for k, v in ACTIVE_JOBS[job_id].items() if k != "proc"}
 
@@ -980,6 +1158,14 @@ def _start_sync_task(
     dest_path: str = "",
     keep_versions: bool = False,
     checksum: bool = False,
+    includes: str = "",
+    min_size: str = "",
+    max_size: str = "",
+    max_age: str = "",
+    transfers: int = 4,
+    retention_days: int = 0,
+    pre_cmd: str = "",
+    post_cmd: str = "",
 ) -> dict[str, Any]:
     return _start_batch_sync_task(
         profile_id=profile_id,
@@ -997,6 +1183,14 @@ def _start_sync_task(
         bwlimit=bwlimit,
         keep_versions=keep_versions,
         checksum=checksum,
+        includes=includes,
+        min_size=min_size,
+        max_size=max_size,
+        max_age=max_age,
+        transfers=transfers,
+        retention_days=retention_days,
+        pre_cmd=pre_cmd,
+        post_cmd=post_cmd,
     )
 
 
@@ -1085,28 +1279,59 @@ async def _scheduler_loop() -> None:
 
                 if should_run:
                     try:
-                        src = _build_spec(r["source_remote"], r["source_path"])
-                        dst = _build_spec(r["dest_remote"], r["dest_path"])
-                        _start_sync_task(
-                            pid,
-                            r["name"],
-                            src,
-                            dst,
-                            r["mode"],
-                            r["excludes"],
-                            r["bwlimit"],
-                            source_remote=r["source_remote"],
-                            source_path=r["source_path"],
-                            dest_remote=r["dest_remote"],
-                            dest_path=r["dest_path"],
-                            keep_versions=bool(r["keep_versions"]),
-                            checksum=bool(r["checksum"]),
-                        )
+                        _start_profile_row(dict(r))
                     except Exception:
                         pass
         except Exception:
             pass
         await asyncio.sleep(15)
+
+
+def _start_profile_row(r: dict[str, Any]) -> dict[str, Any]:
+    raw_batch = []
+    if r.get("batch_items_json"):
+        try:
+            parsed = json.loads(r["batch_items_json"])
+            if isinstance(parsed, list) and parsed:
+                for it in parsed:
+                    raw_batch.append({
+                        "source_remote": it["source_remote"],
+                        "source_path": it["source_path"],
+                        "dest_remote": it["dest_remote"],
+                        "dest_path": it["dest_path"],
+                        "source_spec": _build_spec(it["source_remote"], it["source_path"]),
+                        "dest_spec": _build_spec(it["dest_remote"], it["dest_path"]),
+                        "mode": it.get("mode", r["mode"]),
+                    })
+        except Exception:
+            raw_batch = []
+    if not raw_batch:
+        raw_batch = [{
+            "source_remote": r["source_remote"],
+            "source_path": r["source_path"],
+            "dest_remote": r["dest_remote"],
+            "dest_path": r["dest_path"],
+            "source_spec": _build_spec(r["source_remote"], r["source_path"]),
+            "dest_spec": _build_spec(r["dest_remote"], r["dest_path"]),
+            "mode": r["mode"],
+        }]
+    return _start_batch_sync_task(
+        profile_id=r["id"],
+        profile_name=r["name"],
+        raw_items=raw_batch,
+        excludes=r.get("excludes", ""),
+        bwlimit=r.get("bwlimit", ""),
+        keep_versions=bool(r.get("keep_versions", 0)),
+        checksum=bool(r.get("checksum", 0)),
+        includes=r.get("includes", ""),
+        min_size=r.get("min_size", ""),
+        max_size=r.get("max_size", ""),
+        max_age=r.get("max_age", ""),
+        transfers=int(r.get("transfers", 4) or 4),
+        retention_days=int(r.get("retention_days", 0) or 0),
+        pre_cmd=r.get("pre_cmd", ""),
+        post_cmd=r.get("post_cmd", ""),
+    )
 
 
 @asynccontextmanager
@@ -1117,6 +1342,13 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         task.cancel()
+        for m in list(ACTIVE_MOUNTS.values()):
+            proc = m.get("proc")
+            if proc and proc.returncode is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
 
 
 app = FastAPI(title=APP_TITLE, version="1.0", lifespan=lifespan)
@@ -1197,9 +1429,17 @@ class SyncPairRequest(BaseModel):
     dest_path: str
     mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
     excludes: str = ""
+    includes: str = ""
+    min_size: str = ""
+    max_size: str = ""
+    max_age: str = ""
+    transfers: int = Field(default=4, ge=1, le=16)
     bwlimit: str = ""
     keep_versions: bool = False
+    retention_days: int = Field(default=0, ge=0, le=3650)
     checksum: bool = False
+    pre_cmd: str = ""
+    post_cmd: str = ""
     profile_id: str | None = None
     profile_name: str = "Quick Sync"
 
@@ -1216,9 +1456,17 @@ class BatchRunRequest(BaseModel):
     batch_name: str = "Multi-Folder Batch Backup"
     items: list[BatchPairItem] = Field(..., min_length=1, max_length=30)
     excludes: str = ""
+    includes: str = ""
+    min_size: str = ""
+    max_size: str = ""
+    max_age: str = ""
+    transfers: int = Field(default=4, ge=1, le=16)
     bwlimit: str = ""
     keep_versions: bool = False
+    retention_days: int = Field(default=0, ge=0, le=3650)
     checksum: bool = False
+    pre_cmd: str = ""
+    post_cmd: str = ""
 
 
 class ProfileCreateRequest(BaseModel):
@@ -1230,9 +1478,18 @@ class ProfileCreateRequest(BaseModel):
     dest_path: str
     mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
     excludes: str = ""
+    includes: str = ""
+    min_size: str = ""
+    max_size: str = ""
+    max_age: str = ""
+    transfers: int = Field(default=4, ge=1, le=16)
     bwlimit: str = ""
     keep_versions: bool = False
+    retention_days: int = Field(default=0, ge=0, le=3650)
     checksum: bool = False
+    pre_cmd: str = ""
+    post_cmd: str = ""
+    batch_items: list[BatchPairItem] = Field(default_factory=list)
     schedule: str = Field(default="manual", pattern="^(manual|realtime|hourly|every_6h|daily_02:00|weekly_sun_03:00)$")
     enabled: bool = True
 
@@ -1288,7 +1545,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -1655,7 +1912,10 @@ async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:
     src = _build_spec(req.source_remote, req.source_path)
     dst = _build_spec(req.dest_remote, req.dest_path)
     dry_mode = "copy" if req.mode == "twoway" else req.mode
-    args = _build_sync_args(src, dst, dry_mode, req.excludes, req.bwlimit, dry_run=True, checksum=req.checksum)
+    args = _build_sync_args(
+        src, dst, dry_mode, req.excludes, req.bwlimit, dry_run=True, checksum=req.checksum,
+        includes=req.includes, min_size=req.min_size, max_size=req.max_size, max_age=req.max_age, transfers=req.transfers,
+    )
     rc, out, err = await _run_rclone_cmd(args, timeout=90)
     changes: list[dict[str, Any]] = []
     for line in (out + "\n" + err).splitlines():
@@ -1700,6 +1960,14 @@ async def run_sync(req: SyncPairRequest) -> dict[str, Any]:
         dest_path=req.dest_path,
         keep_versions=req.keep_versions,
         checksum=req.checksum,
+        includes=req.includes,
+        min_size=req.min_size,
+        max_size=req.max_size,
+        max_age=req.max_age,
+        transfers=req.transfers,
+        retention_days=req.retention_days,
+        pre_cmd=req.pre_cmd,
+        post_cmd=req.post_cmd,
     )
     return {"status": "started", "job": job}
 
@@ -1727,6 +1995,14 @@ async def run_batch_sync(req: BatchRunRequest) -> dict[str, Any]:
         bwlimit=req.bwlimit,
         keep_versions=req.keep_versions,
         checksum=req.checksum,
+        includes=req.includes,
+        min_size=req.min_size,
+        max_size=req.max_size,
+        max_age=req.max_age,
+        transfers=req.transfers,
+        retention_days=req.retention_days,
+        pre_cmd=req.pre_cmd,
+        post_cmd=req.post_cmd,
     )
     return {"status": "started", "job": job}
 
@@ -1784,7 +2060,7 @@ async def list_profiles() -> dict[str, Any]:
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.4.0", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": "1.5.0", "profiles": rows}
 
 
 @app.post("/api/profiles/import", dependencies=[Depends(require_auth)])
@@ -1799,16 +2075,25 @@ async def import_profiles(payload: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(p, dict) or not p.get("name"):
                 continue
             pid = str(p.get("id") or f"prof_{uuid.uuid4().hex[:8]}")
+            bjson = p.get("batch_items_json", "")
+            if not bjson and isinstance(p.get("batch_items"), list):
+                bjson = json.dumps(p["batch_items"])
             conn.execute(
                 """
                 INSERT INTO sync_profiles
-                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, bwlimit, schedule, enabled, keep_versions, checksum, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, includes,
+                 min_size, max_size, max_age, transfers, bwlimit, schedule, enabled, keep_versions,
+                 retention_days, checksum, batch_items_json, pre_cmd, post_cmd, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name, source_remote=excluded.source_remote, source_path=excluded.source_path,
                     dest_remote=excluded.dest_remote, dest_path=excluded.dest_path, mode=excluded.mode,
-                    excludes=excluded.excludes, bwlimit=excluded.bwlimit, schedule=excluded.schedule,
-                    enabled=excluded.enabled, keep_versions=excluded.keep_versions, checksum=excluded.checksum
+                    excludes=excluded.excludes, includes=excluded.includes, min_size=excluded.min_size,
+                    max_size=excluded.max_size, max_age=excluded.max_age, transfers=excluded.transfers,
+                    bwlimit=excluded.bwlimit, schedule=excluded.schedule, enabled=excluded.enabled,
+                    keep_versions=excluded.keep_versions, retention_days=excluded.retention_days,
+                    checksum=excluded.checksum, batch_items_json=excluded.batch_items_json,
+                    pre_cmd=excluded.pre_cmd, post_cmd=excluded.post_cmd
                 """,
                 (
                     pid,
@@ -1819,11 +2104,20 @@ async def import_profiles(payload: dict[str, Any]) -> dict[str, Any]:
                     str(p.get("dest_path", "/")),
                     str(p.get("mode", "copy")),
                     str(p.get("excludes", "")),
+                    str(p.get("includes", "")),
+                    str(p.get("min_size", "")),
+                    str(p.get("max_size", "")),
+                    str(p.get("max_age", "")),
+                    int(p.get("transfers", 4) or 4),
                     str(p.get("bwlimit", "")),
                     str(p.get("schedule", "manual")),
                     1 if p.get("enabled", True) else 0,
                     1 if p.get("keep_versions", False) else 0,
+                    int(p.get("retention_days", 0) or 0),
                     1 if p.get("checksum", False) else 0,
+                    str(bjson or ""),
+                    str(p.get("pre_cmd", "")),
+                    str(p.get("post_cmd", "")),
                     now,
                 ),
             )
@@ -1833,8 +2127,19 @@ async def import_profiles(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/profiles", dependencies=[Depends(require_auth)])
 async def save_profile(req: ProfileCreateRequest) -> dict[str, Any]:
-    _build_spec(req.source_remote, req.source_path)
-    _build_spec(req.dest_remote, req.dest_path)
+    if req.batch_items:
+        for it in req.batch_items:
+            _build_spec(it.source_remote, it.source_path)
+            _build_spec(it.dest_remote, it.dest_path)
+        first = req.batch_items[0]
+        src_rem, src_p, dst_rem, dst_p = first.source_remote, first.source_path, first.dest_remote, first.dest_path
+        bjson = json.dumps([it.model_dump() for it in req.batch_items])
+    else:
+        _build_spec(req.source_remote, req.source_path)
+        _build_spec(req.dest_remote, req.dest_path)
+        src_rem, src_p, dst_rem, dst_p = req.source_remote, req.source_path, req.dest_remote, req.dest_path
+        bjson = ""
+
     pid = req.id or f"prof_{uuid.uuid4().hex[:8]}"
     now = _utc_now()
     with _db() as conn:
@@ -1844,28 +2149,34 @@ async def save_profile(req: ProfileCreateRequest) -> dict[str, Any]:
                 """
                 UPDATE sync_profiles
                 SET name=?, source_remote=?, source_path=?, dest_remote=?, dest_path=?,
-                    mode=?, excludes=?, bwlimit=?, schedule=?, enabled=?, keep_versions=?, checksum=?
+                    mode=?, excludes=?, includes=?, min_size=?, max_size=?, max_age=?, transfers=?,
+                    bwlimit=?, schedule=?, enabled=?, keep_versions=?, retention_days=?, checksum=?,
+                    batch_items_json=?, pre_cmd=?, post_cmd=?
                 WHERE id=?
                 """,
                 (
-                    req.name.strip(), req.source_remote, req.source_path,
-                    req.dest_remote, req.dest_path, req.mode, req.excludes,
+                    req.name.strip(), src_rem, src_p, dst_rem, dst_p,
+                    req.mode, req.excludes, req.includes, req.min_size, req.max_size, req.max_age, req.transfers,
                     req.bwlimit, req.schedule, 1 if req.enabled else 0,
-                    1 if req.keep_versions else 0, 1 if req.checksum else 0, pid,
+                    1 if req.keep_versions else 0, req.retention_days, 1 if req.checksum else 0,
+                    bjson, req.pre_cmd, req.post_cmd, pid,
                 ),
             )
         else:
             conn.execute(
                 """
                 INSERT INTO sync_profiles
-                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, bwlimit, schedule, enabled, keep_versions, checksum, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, name, source_remote, source_path, dest_remote, dest_path, mode, excludes, includes,
+                 min_size, max_size, max_age, transfers, bwlimit, schedule, enabled, keep_versions,
+                 retention_days, checksum, batch_items_json, pre_cmd, post_cmd, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    pid, req.name.strip(), req.source_remote, req.source_path,
-                    req.dest_remote, req.dest_path, req.mode, req.excludes,
+                    pid, req.name.strip(), src_rem, src_p, dst_rem, dst_p,
+                    req.mode, req.excludes, req.includes, req.min_size, req.max_size, req.max_age, req.transfers,
                     req.bwlimit, req.schedule, 1 if req.enabled else 0,
-                    1 if req.keep_versions else 0, 1 if req.checksum else 0, now,
+                    1 if req.keep_versions else 0, req.retention_days, 1 if req.checksum else 0,
+                    bjson, req.pre_cmd, req.post_cmd, now,
                 ),
             )
     return {"status": "ok", "id": pid}
@@ -1888,23 +2199,7 @@ async def run_profile(pid: str) -> dict[str, Any]:
         r = conn.execute("SELECT * FROM sync_profiles WHERE id = ?", (pid,)).fetchone()
     if not r:
         raise HTTPException(status_code=404, detail="Profile not found")
-    src = _build_spec(r["source_remote"], r["source_path"])
-    dst = _build_spec(r["dest_remote"], r["dest_path"])
-    job = _start_sync_task(
-        pid,
-        r["name"],
-        src,
-        dst,
-        r["mode"],
-        r["excludes"],
-        r["bwlimit"],
-        source_remote=r["source_remote"],
-        source_path=r["source_path"],
-        dest_remote=r["dest_remote"],
-        dest_path=r["dest_path"],
-        keep_versions=bool(r["keep_versions"]),
-        checksum=bool(r["checksum"]),
-    )
+    job = _start_profile_row(dict(r))
     return {"status": "started", "job": job}
 
 
@@ -2147,3 +2442,537 @@ async def urbackup_trigger_backup(req: UrBackupTriggerRequest) -> dict[str, Any]
         return {"status": "ok", "result": data}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------- v1.5.0 Pro Modules (100% Original MIT Clean-Room Implementations) ----------
+# 1. Deduplicated Compressed Snapshot Engine (inspired by Restic / Borg / Kopia)
+# 2. Backup Integrity Verification (rclone check / cryptcheck)
+# 3. Cloud Duplicate Cleaner (rclone dedupe)
+# 4. Cloud Drive Mount Manager (rclone mount)
+# 5. Backup Analytics Dashboard
+
+SNAP_CHUNK_SIZE = 1024 * 1024  # 1 MiB content-addressed chunks
+
+
+class SnapshotCreateRequest(BaseModel):
+    source_path: str
+    repo_path: str
+    label: str = "Snapshot"
+    excludes: str = ""
+    cloud_remote: str = ""
+    cloud_path: str = ""
+
+
+class SnapshotRepoRequest(BaseModel):
+    repo_path: str
+
+
+class SnapshotRestoreRequest(BaseModel):
+    repo_path: str
+    snapshot_id: str
+    restore_path: str
+
+
+class SnapshotPruneRequest(BaseModel):
+    repo_path: str
+    keep_last: int = Field(default=5, ge=1, le=500)
+
+
+class IntegrityCheckRequest(BaseModel):
+    source_remote: str
+    source_path: str
+    dest_remote: str
+    dest_path: str
+    one_way: bool = False
+
+
+class DedupeRequest(BaseModel):
+    remote: str
+    path: str = ""
+    mode: str = Field(default="newest", pattern="^(newest|oldest|largest|smallest|rename|first|skip)$")
+    dry_run: bool = True
+
+
+class MountStartRequest(BaseModel):
+    remote: str
+    remote_path: str = ""
+    mount_point: str
+    read_only: bool = False
+
+
+def _snap_excluded(rel_path: str, patterns: list[str]) -> bool:
+    import fnmatch
+    for pat in patterns:
+        if fnmatch.fnmatch(rel_path, pat) or fnmatch.fnmatch(os.path.basename(rel_path), pat):
+            return True
+    return False
+
+
+def _create_dedup_snapshot_sync(
+    src_dir: Path,
+    repo_dir: Path,
+    label: str,
+    excludes: str,
+) -> dict[str, Any]:
+    t0 = time.time()
+    chunks_dir = repo_dir / "chunks"
+    snaps_dir = repo_dir / "snapshots"
+    chunks_dir.mkdir(parents=True, exist_ok=True)
+    snaps_dir.mkdir(parents=True, exist_ok=True)
+
+    ex_pats = [p.strip() for p in re.split(r"[,\n;]+", excludes or "") if p.strip()]
+    snap_id = f"snap_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    files_manifest: list[dict[str, Any]] = []
+    raw_bytes = 0
+    stored_new_bytes = 0
+    new_chunks = 0
+    reused_chunks = 0
+
+    for root, dirnames, filenames in os.walk(src_dir):
+        dirnames[:] = sorted([d for d in dirnames if not d.startswith(".")])
+        for fn in sorted(filenames):
+            full = Path(root) / fn
+            try:
+                if full.is_symlink() or not full.is_file():
+                    continue
+                rel = str(full.relative_to(src_dir)).replace("\\", "/")
+                if _snap_excluded(rel, ex_pats):
+                    continue
+                st = full.stat()
+                f_chunks: list[str] = []
+                f_size = 0
+                with open(full, "rb") as fh:
+                    while True:
+                        buf = fh.read(SNAP_CHUNK_SIZE)
+                        if not buf:
+                            break
+                        f_size += len(buf)
+                        raw_bytes += len(buf)
+                        h = hashlib.sha256(buf).hexdigest()
+                        f_chunks.append(h)
+                        csub = chunks_dir / h[:2]
+                        cpath = csub / f"{h}.z"
+                        if cpath.exists():
+                            reused_chunks += 1
+                        else:
+                            csub.mkdir(parents=True, exist_ok=True)
+                            comp = zlib.compress(buf, level=6)
+                            tmp_c = csub / f".{h}.tmp"
+                            tmp_c.write_bytes(comp)
+                            os.replace(tmp_c, cpath)
+                            new_chunks += 1
+                            stored_new_bytes += len(comp)
+                files_manifest.append({
+                    "path": rel,
+                    "size": f_size,
+                    "mtime": int(st.st_mtime),
+                    "chunks": f_chunks,
+                })
+            except (PermissionError, OSError):
+                continue
+
+    saved_pct = round((1.0 - (stored_new_bytes / raw_bytes)) * 100, 1) if raw_bytes > 0 else 0.0
+    manifest = {
+        "id": snap_id,
+        "label": label.strip() or "Snapshot",
+        "created_at": _utc_now(),
+        "hostname": socket.gethostname(),
+        "source_path": str(src_dir),
+        "files_count": len(files_manifest),
+        "raw_bytes": raw_bytes,
+        "new_chunks": new_chunks,
+        "reused_chunks": reused_chunks,
+        "stored_new_bytes": stored_new_bytes,
+        "saved_percent": max(0.0, saved_pct),
+        "duration_sec": round(time.time() - t0, 2),
+        "files": files_manifest,
+    }
+    (snaps_dir / f"{snap_id}.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return {k: v for k, v in manifest.items() if k != "files"}
+
+
+def _list_dedup_snapshots_sync(repo_dir: Path) -> dict[str, Any]:
+    snaps_dir = repo_dir / "snapshots"
+    chunks_dir = repo_dir / "chunks"
+    snaps: list[dict[str, Any]] = []
+    if snaps_dir.exists():
+        for sf in sorted(snaps_dir.glob("*.json"), reverse=True):
+            try:
+                m = json.loads(sf.read_text(encoding="utf-8"))
+                snaps.append({k: v for k, v in m.items() if k != "files"})
+            except Exception:
+                continue
+    repo_bytes = 0
+    chunk_count = 0
+    if chunks_dir.exists():
+        for root, _, files in os.walk(chunks_dir):
+            for fn in files:
+                if fn.endswith(".z"):
+                    chunk_count += 1
+                    try:
+                        repo_bytes += os.path.getsize(os.path.join(root, fn))
+                    except OSError:
+                        pass
+    return {"snapshots": snaps, "chunk_count": chunk_count, "repo_bytes": repo_bytes}
+
+
+def _restore_dedup_snapshot_sync(repo_dir: Path, snap_id: str, restore_dir: Path) -> dict[str, Any]:
+    if not re.match(r"^[A-Za-z0-9_-]{4,80}$", snap_id):
+        raise ValueError("Invalid snapshot ID")
+    sfile = repo_dir / "snapshots" / f"{snap_id}.json"
+    if not sfile.exists():
+        raise FileNotFoundError(f"Snapshot not found: {snap_id}")
+    manifest = json.loads(sfile.read_text(encoding="utf-8"))
+    chunks_dir = repo_dir / "chunks"
+    restore_dir.mkdir(parents=True, exist_ok=True)
+    restored_files = 0
+    restored_bytes = 0
+    for f in manifest.get("files", []):
+        rel = Path(f["path"])
+        if rel.is_absolute() or ".." in rel.parts:
+            continue
+        out_path = restore_dir / rel
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "wb") as out_fh:
+            for h in f.get("chunks", []):
+                cpath = chunks_dir / h[:2] / f"{h}.z"
+                if not cpath.exists():
+                    raise FileNotFoundError(f"Missing chunk {h}")
+                raw = zlib.decompress(cpath.read_bytes())
+                if hashlib.sha256(raw).hexdigest() != h:
+                    raise ValueError(f"Corrupted chunk detected: {h}")
+                out_fh.write(raw)
+                restored_bytes += len(raw)
+        restored_files += 1
+    return {"snapshot_id": snap_id, "restored_files": restored_files, "restored_bytes": restored_bytes, "restore_path": str(restore_dir)}
+
+
+def _verify_dedup_repo_sync(repo_dir: Path) -> dict[str, Any]:
+    snaps_dir = repo_dir / "snapshots"
+    chunks_dir = repo_dir / "chunks"
+    referenced: set[str] = set()
+    snap_count = 0
+    if snaps_dir.exists():
+        for sf in snaps_dir.glob("*.json"):
+            m = json.loads(sf.read_text(encoding="utf-8"))
+            snap_count += 1
+            for f in m.get("files", []):
+                referenced.update(f.get("chunks", []))
+    missing = 0
+    corrupt = 0
+    verified = 0
+    for h in referenced:
+        cpath = chunks_dir / h[:2] / f"{h}.z"
+        if not cpath.exists():
+            missing += 1
+            continue
+        try:
+            raw = zlib.decompress(cpath.read_bytes())
+            if hashlib.sha256(raw).hexdigest() != h:
+                corrupt += 1
+            else:
+                verified += 1
+        except Exception:
+            corrupt += 1
+    return {
+        "status": "ok" if (missing == 0 and corrupt == 0) else "error",
+        "snapshots_checked": snap_count,
+        "chunks_verified": verified,
+        "chunks_missing": missing,
+        "chunks_corrupt": corrupt,
+    }
+
+
+def _prune_dedup_repo_sync(repo_dir: Path, keep_last: int) -> dict[str, Any]:
+    snaps_dir = repo_dir / "snapshots"
+    chunks_dir = repo_dir / "chunks"
+    if not snaps_dir.exists():
+        return {"pruned_snapshots": 0, "pruned_chunks": 0, "freed_bytes": 0}
+    sfiles = sorted(snaps_dir.glob("*.json"), reverse=True)
+    keep = sfiles[:keep_last]
+    remove = sfiles[keep_last:]
+    for sf in remove:
+        sf.unlink(missing_ok=True)
+    referenced: set[str] = set()
+    for sf in keep:
+        try:
+            m = json.loads(sf.read_text(encoding="utf-8"))
+            for f in m.get("files", []):
+                referenced.update(f.get("chunks", []))
+        except Exception:
+            continue
+    pruned_chunks = 0
+    freed_bytes = 0
+    if chunks_dir.exists():
+        for root, _, files in os.walk(chunks_dir):
+            for fn in files:
+                if not fn.endswith(".z"):
+                    continue
+                h = fn[:-2]
+                if h not in referenced:
+                    p = Path(root) / fn
+                    try:
+                        freed_bytes += p.stat().st_size
+                        p.unlink(missing_ok=True)
+                        pruned_chunks += 1
+                    except OSError:
+                        pass
+    return {"pruned_snapshots": len(remove), "pruned_chunks": pruned_chunks, "freed_bytes": freed_bytes, "kept_snapshots": len(keep)}
+
+
+@app.post("/api/snapshots/create", dependencies=[Depends(require_auth)])
+async def api_snapshot_create(req: SnapshotCreateRequest) -> dict[str, Any]:
+    src = _is_allowed_local(req.source_path)
+    repo = _is_allowed_local(req.repo_path)
+    if not src.exists() or not src.is_dir():
+        raise HTTPException(status_code=404, detail=f"Source folder not found: {src}")
+    snap = await asyncio.to_thread(_create_dedup_snapshot_sync, src, repo, req.label, req.excludes)
+    cloud_job = None
+    if req.cloud_remote.strip() and req.cloud_remote.strip() != "local":
+        dst_spec = _build_spec(req.cloud_remote.strip(), req.cloud_path.strip() or f"Snapshots/{repo.name}")
+        cloud_job = _start_sync_task(
+            None,
+            f"Snapshot Cloud Sync ({snap['id']})",
+            str(repo),
+            dst_spec,
+            "mirror",
+            "",
+            "",
+            source_remote="local",
+            source_path=str(repo),
+            dest_remote=req.cloud_remote.strip(),
+            dest_path=req.cloud_path.strip() or f"Snapshots/{repo.name}",
+        )
+    return {"status": "ok", "snapshot": snap, "cloud_job": cloud_job}
+
+
+@app.post("/api/snapshots/list", dependencies=[Depends(require_auth)])
+async def api_snapshot_list(req: SnapshotRepoRequest) -> dict[str, Any]:
+    repo = _is_allowed_local(req.repo_path)
+    data = await asyncio.to_thread(_list_dedup_snapshots_sync, repo)
+    return {"status": "ok", "repo_path": str(repo), **data}
+
+
+@app.post("/api/snapshots/restore", dependencies=[Depends(require_auth)])
+async def api_snapshot_restore(req: SnapshotRestoreRequest) -> dict[str, Any]:
+    repo = _is_allowed_local(req.repo_path)
+    dest = _is_allowed_local(req.restore_path)
+    try:
+        res = await asyncio.to_thread(_restore_dedup_snapshot_sync, repo, req.snapshot_id.strip(), dest)
+        return {"status": "ok", **res}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/snapshots/verify", dependencies=[Depends(require_auth)])
+async def api_snapshot_verify(req: SnapshotRepoRequest) -> dict[str, Any]:
+    repo = _is_allowed_local(req.repo_path)
+    return await asyncio.to_thread(_verify_dedup_repo_sync, repo)
+
+
+@app.post("/api/snapshots/prune", dependencies=[Depends(require_auth)])
+async def api_snapshot_prune(req: SnapshotPruneRequest) -> dict[str, Any]:
+    repo = _is_allowed_local(req.repo_path)
+    res = await asyncio.to_thread(_prune_dedup_repo_sync, repo, req.keep_last)
+    return {"status": "ok", **res}
+
+
+# ---------- Backup Integrity Check (rclone check / cryptcheck) ----------
+
+@app.post("/api/tools/check", dependencies=[Depends(require_auth)])
+async def api_tools_check(req: IntegrityCheckRequest) -> dict[str, Any]:
+    src = _build_spec(req.source_remote, req.source_path)
+    dst = _build_spec(req.dest_remote, req.dest_path)
+    rem_types = {r["name"]: r["type"] for r in _list_rclone_remotes()}
+    use_cryptcheck = rem_types.get(req.dest_remote) == "crypt" or rem_types.get(req.source_remote) == "crypt"
+    subcmd = "cryptcheck" if use_cryptcheck else "check"
+    args = [subcmd, src, dst, "--use-json-log"]
+    if req.one_way:
+        args.append("--one-way")
+    rc, out, err = await _run_rclone_cmd(args, timeout=180)
+    diffs: list[str] = []
+    matching = 0
+    for line in (out + "\n" + err).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+            msg = str(ev.get("msg", ""))
+            obj = str(ev.get("object", ""))
+            lvl = str(ev.get("level", "")).lower()
+            if "matching files" in msg:
+                m = re.search(r"(\d+)\s+matching files", msg)
+                if m:
+                    matching = int(m.group(1))
+            if lvl in ("error", "warning") or "differ" in msg.lower() or "not in" in msg.lower():
+                diffs.append(f"{obj + ': ' if obj else ''}{msg}")
+        except Exception:
+            continue
+    return {
+        "status": "ok" if rc == 0 else "mismatch",
+        "command": subcmd,
+        "source_spec": src,
+        "dest_spec": dst,
+        "matching_files": matching,
+        "differences_count": len(diffs),
+        "differences": diffs[:120],
+    }
+
+
+# ---------- Cloud Duplicate Cleaner (rclone dedupe) ----------
+
+@app.post("/api/tools/dedupe", dependencies=[Depends(require_auth)])
+async def api_tools_dedupe(req: DedupeRequest) -> dict[str, Any]:
+    spec = _build_spec(req.remote, req.path)
+    args = ["dedupe", spec, "--dedupe-mode", req.mode, "-v"]
+    if req.dry_run:
+        args.append("--dry-run")
+    rc, out, err = await _run_rclone_cmd(args, timeout=180)
+    lines = [l.strip() for l in (out + "\n" + err).splitlines() if l.strip()]
+    return {
+        "status": "ok" if rc == 0 else "error",
+        "spec": spec,
+        "mode": req.mode,
+        "dry_run": req.dry_run,
+        "output": lines[-100:],
+    }
+
+
+# ---------- Cloud Drive Mount Manager (rclone mount) ----------
+
+@app.get("/api/mounts", dependencies=[Depends(require_auth)])
+async def api_list_mounts() -> dict[str, Any]:
+    out = []
+    for mid, m in list(ACTIVE_MOUNTS.items()):
+        proc = m.get("proc")
+        alive = proc is not None and proc.returncode is None
+        out.append({
+            "id": mid,
+            "remote": m["remote"],
+            "remote_path": m["remote_path"],
+            "mount_point": m["mount_point"],
+            "read_only": m["read_only"],
+            "started_at": m["started_at"],
+            "status": "mounted" if alive else "stopped",
+            "error": m.get("error", ""),
+        })
+    return {"status": "ok", "mounts": out}
+
+
+@app.post("/api/mounts/start", dependencies=[Depends(require_auth)])
+async def api_start_mount(req: MountStartRequest) -> dict[str, Any]:
+    if req.remote == "local":
+        raise HTTPException(status_code=400, detail="Select a cloud or remote account to mount")
+    spec = _build_spec(req.remote, req.remote_path)
+    mp = _is_allowed_local(req.mount_point)
+    mp.mkdir(parents=True, exist_ok=True)
+    args = ["mount", spec, str(mp), "--vfs-cache-mode", "full", "--dir-cache-time", "30s"]
+    if req.read_only:
+        args.append("--read-only")
+    proc = await asyncio.create_subprocess_exec(
+        RCLONE_BIN,
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=_rclone_env(),
+    )
+    await asyncio.sleep(1.5)
+    if proc.returncode is not None:
+        _, err_b = await proc.communicate()
+        err_msg = err_b.decode("utf-8", "replace").strip()
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mount failed (ensure FUSE/WinFsp/macFUSE is installed): {err_msg[:300]}",
+        )
+    mid = f"mnt_{uuid.uuid4().hex[:8]}"
+    ACTIVE_MOUNTS[mid] = {
+        "id": mid,
+        "remote": req.remote,
+        "remote_path": req.remote_path,
+        "mount_point": str(mp),
+        "read_only": req.read_only,
+        "started_at": _utc_now(),
+        "proc": proc,
+        "error": "",
+    }
+    return {"status": "mounted", "id": mid, "mount_point": str(mp)}
+
+
+@app.post("/api/mounts/{mid}/stop", dependencies=[Depends(require_auth)])
+async def api_stop_mount(mid: str) -> dict[str, Any]:
+    m = ACTIVE_MOUNTS.get(mid)
+    if not m:
+        raise HTTPException(status_code=404, detail="Mount not found")
+    proc = m.get("proc")
+    if proc and proc.returncode is None:
+        try:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+    if not IS_WINDOWS:
+        for umnt in ("fusermount3", "fusermount", "umount"):
+            if shutil.which(umnt):
+                cmd = [umnt, "-u", m["mount_point"]] if "fusermount" in umnt else [umnt, m["mount_point"]]
+                try:
+                    p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+                    await asyncio.wait_for(p.wait(), timeout=5)
+                    break
+                except Exception:
+                    pass
+    ACTIVE_MOUNTS.pop(mid, None)
+    return {"status": "unmounted", "id": mid}
+
+
+# ---------- Backup Analytics Dashboard ----------
+
+@app.get("/api/analytics", dependencies=[Depends(require_auth)])
+async def api_analytics() -> dict[str, Any]:
+    with _db() as conn:
+        totals = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_runs,
+                SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS ok_runs,
+                SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS err_runs,
+                COALESCE(SUM(bytes_transferred), 0) AS total_bytes,
+                COALESCE(SUM(files_transferred), 0) AS total_files
+            FROM run_history
+            """
+        ).fetchone()
+        prof_counts = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_profiles,
+                SUM(CASE WHEN enabled = 1 AND schedule != 'manual' THEN 1 ELSE 0 END) AS scheduled_profiles,
+                SUM(CASE WHEN enabled = 1 AND schedule = 'realtime' THEN 1 ELSE 0 END) AS realtime_profiles
+            FROM sync_profiles
+            """
+        ).fetchone()
+        recent = conn.execute(
+            "SELECT substr(started_at, 1, 10) AS day, COUNT(*) AS runs, SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS ok, COALESCE(SUM(bytes_transferred),0) AS bytes FROM run_history GROUP BY day ORDER BY day DESC LIMIT 7"
+        ).fetchall()
+
+    total_runs = int(totals["total_runs"] or 0)
+    ok_runs = int(totals["ok_runs"] or 0)
+    success_rate = round((ok_runs / total_runs) * 100, 1) if total_runs > 0 else 100.0
+    active_mounts = sum(1 for m in ACTIVE_MOUNTS.values() if m.get("proc") and m["proc"].returncode is None)
+    return {
+        "status": "ok",
+        "total_runs": total_runs,
+        "ok_runs": ok_runs,
+        "err_runs": int(totals["err_runs"] or 0),
+        "success_rate": success_rate,
+        "total_bytes": int(totals["total_bytes"] or 0),
+        "total_files": int(totals["total_files"] or 0),
+        "total_profiles": int(prof_counts["total_profiles"] or 0),
+        "scheduled_profiles": int(prof_counts["scheduled_profiles"] or 0),
+        "realtime_profiles": int(prof_counts["realtime_profiles"] or 0),
+        "active_mounts": active_mounts,
+        "connected_accounts": len(_list_rclone_remotes()),
+        "daily": [dict(r) for r in reversed(recent)],
+    }

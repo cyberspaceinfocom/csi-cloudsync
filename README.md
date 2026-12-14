@@ -8,7 +8,11 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 - **Zero-Friction Local Experience:** Opens directly with **no app login required** on your computer (`http://127.0.0.1:8091`) — sign in only when connecting your own cloud accounts. Optional password lock is supported via `CLOUDSYNC_PASSWORD` if exposing over a shared network.
 - **Dual-Pane Visual UI:** Source `⇄` Destination, Visual Folder Browser, auto-detected drives/folders (`C:\`, `D:\`, `/Volumes`, `/mnt`, `Home`), New Folder.
 - **Live OS Disk Image Backup Tab (External UrBackup Server API Integration):** Manage live Windows/Linux OS image backups, add PCs, download client installers, trigger Full/Incremental OS images, and 1-click sync OS image backups to OneDrive/Google Drive/S3 — via clean HTTP API without bundling any AGPLv3 code (CSI CloudSync remains 100% MIT).
-- **Multi-Folder Batch Queue & Live Per-Folder Progress Dashboard:** Queue multiple folder backup pairs (`Batch #1`, `Batch #2`, ...) and monitor each folder live with its main folder name, discovered subfolder list, phase (`Scanning` / `Transferring` / `Completed`), scanned file count, per-file `%` bars, per-folder `%`, overall `%`, MB/s speed, ETA, live logs, and Cancel button.
+- **Deduplicated & Compressed Point-in-Time Snapshots (Native MIT Engine):** Content-addressed 1 MiB SHA-256 chunk deduplication + Zlib compression, 1-click Point-in-Time Restore with SHA-256 chunk verification, full Repo Verify, Retention Prune (`keep last N` + garbage collection), and optional automatic Cloud Repo Mirroring.
+- **Backup Integrity Verify (`rclone check` / `cryptcheck`), Cloud Drive Mount (`rclone mount`), & Cloud Duplicate Cleaner (`rclone dedupe`):** Verify source vs destination hashes without transferring data, mount OneDrive/Google Drive/S3/SFTP/Encrypted Vaults as local folders, and clean duplicate cloud filenames.
+- **Multi-Folder Batch Queue, Saved Batch Profiles & Live Per-Folder Progress Dashboard:** Queue multiple folder pairs (`Batch #1`, `Batch #2`, ...), save them as reusable scheduled batch jobs, and monitor every folder live with its main folder name, discovered subfolder list, phase (`Scanning` / `Transferring` / `Completed`), scanned file count, per-file `%`, per-folder `%`, overall `%`, MB/s speed, ETA, live logs, and Cancel button.
+- **Advanced Filters, Retention Policy, Parallel Transfers (1–16) & Pre/Post Backup Hooks:** Include/exclude patterns, min/max file size, max file age, bandwidth timetables (`08:00,2M 22:00,off`), automatic `_versions` retention pruning after N days, and optional pre/post backup hook commands.
+- **Backup Analytics Dashboard:** Track total backup runs, success rate `%`, total data backed up, active scheduled/real-time jobs, and active cloud mounts.
 - **End-to-End Encrypted Cloud Vaults (`rclone crypt`):** Create zero-knowledge AES/NaCl encrypted vaults inside OneDrive, Google Drive, S3, or any remote — filenames, folder names, and file contents are encrypted locally before upload.
 - **Versioning / Safe Recycle Bin & Checksum Verify:** Optional `_versions/YYYY-MM-DD_HHMMSS` archival of overwritten/deleted files (`--backup-dir`) + hash integrity verification (`--checksum`).
 - **Real-Time Watch Mode + Pause/Resume + Export/Import Jobs:** Auto-sync local folders on file change (`realtime`), pause/resume individual scheduled jobs, export/import job lists as JSON, and inspect full Run History logs.
@@ -25,16 +29,16 @@ Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows, ma
 Download the installer for your OS from **[GitHub Releases](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)**:
 
 ### 1. Windows 10 / 11 (64-bit)
-- Download **`csi-cloudsync_1.4.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
+- Download **`csi-cloudsync_1.5.0_windows_amd64.zip`**, extract anywhere, and double-click **`Start-CSI-CloudSync.bat`** (bundles `rclone.exe`, opens `http://127.0.0.1:8091`). Run `Install-AutoStart.bat` for silent startup on login.
 
 ### 2. macOS (Apple Silicon M1–M4 & Intel)
-- Download **`csi-cloudsync_1.4.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.4.0_macos_amd64.zip`** (Intel).
+- Download **`csi-cloudsync_1.5.0_macos_arm64.zip`** (Apple Silicon) or **`csi-cloudsync_1.5.0_macos_amd64.zip`** (Intel).
 - Extract and open **`CSI CloudSync.app`** (right-click → Open on first run). Run `Install-AutoStart.command` to auto-start on login.
 
 ### 3. Linux — Ubuntu / Debian / Linux Mint (`.deb`)
 ```bash
-wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.4.0/csi-cloudsync_1.4.0_amd64.deb
-sudo apt install ./csi-cloudsync_1.4.0_amd64.deb
+wget https://github.com/cyberspaceinfocom/csi-cloudsync/releases/download/v1.5.0/csi-cloudsync_1.5.0_amd64.deb
+sudo apt install ./csi-cloudsync_1.5.0_amd64.deb
 ```
 
 ### 4. Docker Compose
@@ -47,7 +51,7 @@ docker compose up -d --build
 
 ## Build All Platform Packages From Source
 ```bash
-bash build-all.sh 1.4.0
+bash build-all.sh 1.5.0
 ```
 
 ## Open-Source License, Legal & Privacy

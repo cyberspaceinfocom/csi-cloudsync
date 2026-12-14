@@ -267,8 +267,8 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.4.0</span></h1>
-        <small>Dual-Pane Visual Sync • Multi-Batch Progress • Encrypted Vaults • OneDrive, GDrive, LAN/VPN &amp; S3</small>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.5.0</span></h1>
+        <small>All-in-One Open-Source Backup Suite • Multi-Batch Sync • Dedup Snapshots • Cloud Mount • Encrypted Vaults • Live OS Images</small>
       </div>
     </div>
     <div class="top-actions">
@@ -283,8 +283,10 @@
   <div class="wrap">
     <!-- MAIN MODE NAVIGATION -->
     <div class="tabs" style="margin-bottom:16px;">
-      <div class="tab active" id="mainTabSync" onclick="switchMainTab('sync')">⇄ File &amp; Cloud Sync (rclone)</div>
-      <div class="tab" id="mainTabOs" onclick="switchMainTab('os')">🖥️ Live OS Image Backup (UrBackup)</div>
+      <div class="tab active" id="mainTabSync" onclick="switchMainTab('sync')">⇄ File &amp; Cloud Sync</div>
+      <div class="tab" id="mainTabSnaps" onclick="switchMainTab('snaps')">🗄️ Deduplicated Snapshots</div>
+      <div class="tab" id="mainTabTools" onclick="switchMainTab('tools')">🛠️ Pro Tools, Mount &amp; Analytics</div>
+      <div class="tab" id="mainTabOs" onclick="switchMainTab('os')">🖥️ Live OS Image (UrBackup)</div>
     </div>
 
     <div id="syncWorkspace">
@@ -365,8 +367,8 @@
           <input id="excludesInput" placeholder="e.g. *.tmp, node_modules/**, .git/**" />
         </div>
         <div>
-          <label>Speed Limit (optional)</label>
-          <input id="bwlimitInput" placeholder="e.g. 10M (blank = unlimited)" />
+          <label>Speed Limit / Timetable (optional)</label>
+          <input id="bwlimitInput" placeholder="e.g. 10M or 08:00,2M 22:00,off" />
         </div>
         <div>
           <label>Auto Schedule (when saving job)</label>
@@ -383,9 +385,9 @@
 
       <!-- ENTERPRISE PROTECTION TOGGLES -->
       <div class="row" style="margin-top:10px; flex-wrap:wrap;">
-        <label class="chk-row" title="Moves overwritten or deleted destination files into _versions/YYYY-MM-DD_HHMMSS instead of permanently deleting them">
+        <label class="chk-row" title="Archives overwritten or deleted destination files into <dest>_versions/YYYY-MM-DD_HHMMSS instead of permanently deleting them">
           <input type="checkbox" id="keepVersionsChk" />
-          ♻️ Keep Old Versions (Safe Recycle Bin <code>_versions/</code>)
+          ♻️ Keep Old Versions (<code>_versions</code>)
         </label>
         <label class="chk-row" title="Compares file hash checksums instead of only modified timestamp and size">
           <input type="checkbox" id="checksumChk" />
@@ -393,11 +395,55 @@
         </label>
       </div>
 
+      <!-- ADVANCED FILTERS, RETENTION, PARALLEL TRANSFERS & HOOKS -->
+      <details style="margin-top:10px; background:var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+        <summary style="cursor:pointer; font-size:12px; font-weight:600; color:#93c5fd;">
+          ⚙️ Advanced Filters, Retention Policy, Parallel Transfers (1–16) &amp; Pre/Post Hooks
+        </summary>
+        <div class="extra-opts" style="grid-template-columns: 2fr 1fr 1fr 1fr; margin-top:10px;">
+          <div>
+            <label>Include Only Patterns (optional)</label>
+            <input id="includesInput" placeholder="e.g. *.pdf, *.docx, *.xlsx" />
+          </div>
+          <div>
+            <label>Min File Size</label>
+            <input id="minSizeInput" placeholder="e.g. 10K" />
+          </div>
+          <div>
+            <label>Max File Size</label>
+            <input id="maxSizeInput" placeholder="e.g. 500M" />
+          </div>
+          <div>
+            <label>Max File Age</label>
+            <input id="maxAgeInput" placeholder="e.g. 30d or 24h" />
+          </div>
+        </div>
+        <div class="extra-opts" style="grid-template-columns: 1fr 1fr 2fr 2fr; margin-top:10px;">
+          <div>
+            <label>Parallel Transfers (1–16)</label>
+            <input id="transfersInput" type="number" min="1" max="16" value="4" />
+          </div>
+          <div>
+            <label>Version Retention (Days, 0=Forever)</label>
+            <input id="retentionDaysInput" type="number" min="0" max="3650" value="0" />
+          </div>
+          <div>
+            <label>Pre-Backup Hook Command (optional)</label>
+            <input id="preCmdInput" placeholder="e.g. pg_dump mydb > /tmp/db.sql" />
+          </div>
+          <div>
+            <label>Post-Backup Hook Command (optional)</label>
+            <input id="postCmdInput" placeholder="e.g. echo Backup done" />
+          </div>
+        </div>
+      </details>
+
       <div class="action-bar">
         <div class="row" style="flex-wrap:wrap;">
           <button class="btn btn-amber" id="compareBtn" onclick="runCompare()">🔍 Compare (Preview)</button>
           <button class="btn btn-green" id="startBtn" onclick="startSync()">▶ Start Backup / Sync</button>
           <button class="btn btn-purple" onclick="addToBatchQueue()">➕ Add to Batch Queue</button>
+          <button class="btn" id="verifyBtn" onclick="verifyCurrentPair()">🛡️ Verify Integrity</button>
         </div>
         <div class="row" style="flex-wrap:wrap;">
           <input id="profileNameInput" style="width:220px;" placeholder="Job name (e.g. Docs → OneDrive)" />
@@ -412,6 +458,7 @@
           <div class="row" style="flex-wrap:wrap;">
             <input id="batchNameInput" style="width:210px;" value="Multi-Folder Batch Backup" placeholder="Batch run title" />
             <button class="btn btn-green btn-sm" onclick="startBatchSync()">▶ Run All Batches</button>
+            <button class="btn btn-primary btn-sm" onclick="saveBatchProfile()">💾 Save Batch as Scheduled Job</button>
             <button class="btn btn-sm" onclick="clearBatchQueue()">Clear Queue</button>
           </div>
         </div>
@@ -516,6 +563,155 @@
       </div>
     </div>
     </div><!-- /syncWorkspace -->
+
+    <!-- DEDUPLICATED COMPRESSED SNAPSHOTS WORKSPACE (RESTIC/BORG/KOPIA STYLE) -->
+    <div id="snapshotsWorkspace" style="display:none;">
+      <div class="card">
+        <div class="card-title">
+          <span>🗄️ Deduplicated &amp; Compressed Point-in-Time Snapshots</span>
+          <span style="font-size:12px; color:var(--muted);">Content-addressed 1 MiB SHA-256 chunk deduplication + Zlib compression • 100% MIT Native Engine</span>
+        </div>
+        <div class="extra-opts" style="grid-template-columns: 2fr 2fr 1fr;">
+          <div>
+            <label>Local Source Folder to Snapshot</label>
+            <input id="snapSrcPath" placeholder="/path/to/documents" />
+          </div>
+          <div>
+            <label>Snapshot Repository Folder (Local)</label>
+            <input id="snapRepoPath" placeholder="/path/to/csi_snapshots_repo" />
+          </div>
+          <div>
+            <label>Snapshot Label</label>
+            <input id="snapLabel" value="Daily Snapshot" />
+          </div>
+        </div>
+        <div class="extra-opts" style="grid-template-columns: 2fr 1fr 1fr; margin-top:10px;">
+          <div>
+            <label>Exclude Patterns (comma separated, optional)</label>
+            <input id="snapExcludes" placeholder="e.g. *.tmp, node_modules, .git" />
+          </div>
+          <div>
+            <label>Optional: Mirror Repo to Cloud</label>
+            <select id="snapCloudRemote"></select>
+          </div>
+          <div>
+            <label>Cloud Repo Folder (optional)</label>
+            <input id="snapCloudPath" placeholder="CSI_Snapshots" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:12px; justify-content:space-between; flex-wrap:wrap;">
+          <div class="row" style="flex-wrap:wrap;">
+            <button class="btn btn-green" id="snapCreateBtn" onclick="createSnapshot()">📸 Create Deduplicated Snapshot</button>
+            <button class="btn btn-primary" onclick="loadSnapshots()">↻ Load Repo Snapshots</button>
+            <button class="btn" onclick="verifySnapshotRepo()">🛡️ Verify All Chunks</button>
+          </div>
+          <div class="row" style="flex-wrap:wrap;">
+            <span style="font-size:12px; color:var(--muted);">Keep last:</span>
+            <input id="snapKeepLast" type="number" min="1" max="500" value="5" style="width:74px;" />
+            <button class="btn btn-amber btn-sm" onclick="pruneSnapshotRepo()">🧹 Prune &amp; Free Space</button>
+          </div>
+        </div>
+        <div id="snapStatusBox" style="display:none; margin-top:12px; padding:10px 12px; background:var(--panel-2); border:1px solid var(--green); border-radius:9px; font-size:13px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>🕒 Saved Point-in-Time Snapshots</span>
+          <span id="snapRepoStats" style="font-size:12px; color:var(--muted);">Enter a Repository Folder above and click Load</span>
+        </div>
+        <div style="overflow:auto;">
+          <table>
+            <thead>
+              <tr><th>Snapshot ID / Label</th><th>Time</th><th>Source</th><th>Files</th><th>Raw Size</th><th>Space Saved</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="snapshotsBody">
+              <tr><td colspan="7" style="color:var(--muted);">No snapshots loaded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div><!-- /snapshotsWorkspace -->
+
+    <!-- PRO TOOLS, CLOUD MOUNT & ANALYTICS WORKSPACE -->
+    <div id="toolsWorkspace" style="display:none;">
+      <div class="card">
+        <div class="card-title">
+          <span>📊 Backup Health &amp; Storage Analytics</span>
+          <button class="btn btn-sm" onclick="loadAnalyticsAndMounts()">↻ Refresh</button>
+        </div>
+        <div class="stat-grid" id="analyticsGrid">
+          <div class="stat-box"><small>Total Backup Runs</small><b id="anRuns">0</b></div>
+          <div class="stat-box"><small>Success Rate</small><b id="anRate" style="color:#6ee7b7;">100%</b></div>
+          <div class="stat-box"><small>Total Data Backed Up</small><b id="anBytes">0 B</b></div>
+          <div class="stat-box"><small>Total Files Synced</small><b id="anFiles">0</b></div>
+          <div class="stat-box"><small>Scheduled / Real-Time Jobs</small><b id="anSched">0 / 0</b></div>
+          <div class="stat-box"><small>Active Cloud Mounts</small><b id="anMounts">0</b></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>💿 Mount Cloud Storage as a Local Drive (<code>rclone mount</code>)</span>
+          <span style="font-size:12px; color:var(--muted);">Access OneDrive, Google Drive, S3, SFTP, or Encrypted Vault directly in your File Manager</span>
+        </div>
+        <div class="extra-opts" style="grid-template-columns: 1fr 1fr 2fr auto;">
+          <div>
+            <label>Cloud / Remote Account</label>
+            <select id="mntRemote"></select>
+          </div>
+          <div>
+            <label>Remote Subfolder (optional)</label>
+            <input id="mntRemotePath" placeholder="Blank = root" />
+          </div>
+          <div>
+            <label>Local Mount Folder</label>
+            <input id="mntLocalPath" placeholder="/home/user/CloudDrive or /mnt/onedrive" />
+          </div>
+          <div style="display:flex; align-items:flex-end; gap:8px;">
+            <label class="chk-row" style="height:38px;"><input type="checkbox" id="mntReadOnly" /> Read-Only</label>
+            <button class="btn btn-green" onclick="startCloudMount()">💿 Mount</button>
+          </div>
+        </div>
+        <div style="overflow:auto; margin-top:12px;">
+          <table>
+            <thead><tr><th>Remote</th><th>Local Mount Point</th><th>Mode</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="mountsBody"><tr><td colspan="5" style="color:var(--muted);">No active cloud mounts.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>🔁 Cloud Duplicate File Cleaner (<code>rclone dedupe</code>)</span>
+          <span style="font-size:12px; color:var(--muted);">Find &amp; resolve duplicate filenames on Google Drive, OneDrive, or any folder</span>
+        </div>
+        <div class="extra-opts" style="grid-template-columns: 1fr 1fr 1fr auto;">
+          <div>
+            <label>Account / Location</label>
+            <select id="dedupeRemote"></select>
+          </div>
+          <div>
+            <label>Folder Path</label>
+            <input id="dedupePath" placeholder="Blank = root" />
+          </div>
+          <div>
+            <label>Resolution Mode</label>
+            <select id="dedupeMode">
+              <option value="newest">Keep Newest (delete older duplicates)</option>
+              <option value="oldest">Keep Oldest</option>
+              <option value="largest">Keep Largest</option>
+              <option value="rename">Rename Duplicates (safe)</option>
+              <option value="skip">List Only (skip)</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:flex-end; gap:8px;">
+            <label class="chk-row" style="height:38px;"><input type="checkbox" id="dedupeDryRun" checked /> Dry-Run</label>
+            <button class="btn btn-amber" onclick="runCloudDedupe()">🔁 Run Dedupe</button>
+          </div>
+        </div>
+        <div id="dedupeOutput" class="log-box" style="display:none; margin-top:10px;"></div>
+      </div>
+    </div><!-- /toolsWorkspace -->
 
     <!-- LIVE OS IMAGE BACKUP WORKSPACE (URBACKUP API INTEGRATION) -->
     <div id="osWorkspace" style="display:none;">
@@ -919,6 +1115,22 @@ function populateSelects() {
       ? state.remotes.map(r => `<option value="${esc(r.name)}">${esc(r.name)} (${esc(r.type)})</option>`).join('')
       : `<option value="">-- Connect a cloud account first --</option>`;
   }
+  const snapCloudSel = document.getElementById('snapCloudRemote');
+  if (snapCloudSel) {
+    snapCloudSel.innerHTML = `<option value="">(Local Snapshot Only)</option>` +
+      state.remotes.map(r => `<option value="${esc(r.name)}">☁️ ${esc(r.name)} (${esc(r.type)})</option>`).join('');
+  }
+  const mntSel = document.getElementById('mntRemote');
+  if (mntSel) {
+    mntSel.innerHTML = state.remotes.length
+      ? state.remotes.map(r => `<option value="${esc(r.name)}">${r.type === 'crypt' ? '🔐' : '☁️'} ${esc(r.name)} (${esc(r.type)})</option>`).join('')
+      : `<option value="">-- Connect a cloud account first --</option>`;
+  }
+  const dedupeSel = document.getElementById('dedupeRemote');
+  if (dedupeSel) {
+    dedupeSel.innerHTML = state.remotes.map(r => `<option value="${esc(r.name)}">☁️ ${esc(r.name)} (${esc(r.type)})</option>`).join('') +
+      `<option value="local">💻 This Computer (${esc(state.hostname)})</option>`;
+  }
   document.getElementById('accCount').textContent = state.remotes.length;
   renderAccounts();
   renderPresetChips();
@@ -1284,9 +1496,17 @@ function currentPairPayload() {
     dest_path: document.getElementById('dstPath').value.trim(),
     mode: state.mode,
     excludes: document.getElementById('excludesInput').value.trim(),
+    includes: document.getElementById('includesInput').value.trim(),
+    min_size: document.getElementById('minSizeInput').value.trim(),
+    max_size: document.getElementById('maxSizeInput').value.trim(),
+    max_age: document.getElementById('maxAgeInput').value.trim(),
+    transfers: Math.max(1, Math.min(16, Number(document.getElementById('transfersInput').value || 4))),
     bwlimit: document.getElementById('bwlimitInput').value.trim(),
     keep_versions: document.getElementById('keepVersionsChk').checked,
+    retention_days: Math.max(0, Number(document.getElementById('retentionDaysInput').value || 0)),
     checksum: document.getElementById('checksumChk').checked,
+    pre_cmd: document.getElementById('preCmdInput').value.trim(),
+    post_cmd: document.getElementById('postCmdInput').value.trim(),
     profile_name: document.getElementById('profileNameInput').value.trim() || 'Quick Sync',
   };
 }
@@ -1342,21 +1562,90 @@ function renderBatchQueue() {
 
 async function startBatchSync() {
   if (!state.batchQueue.length) return toast('Add at least 1 folder pair to the Batch Queue first');
+  const p = currentPairPayload();
   try {
     const r = await api('/api/jobs/batch', {
       method: 'POST',
       body: JSON.stringify({
         batch_name: document.getElementById('batchNameInput').value.trim() || `Batch Backup (${state.batchQueue.length} folders)`,
         items: state.batchQueue,
-        excludes: document.getElementById('excludesInput').value.trim(),
-        bwlimit: document.getElementById('bwlimitInput').value.trim(),
-        keep_versions: document.getElementById('keepVersionsChk').checked,
-        checksum: document.getElementById('checksumChk').checked,
+        excludes: p.excludes,
+        includes: p.includes,
+        min_size: p.min_size,
+        max_size: p.max_size,
+        max_age: p.max_age,
+        transfers: p.transfers,
+        bwlimit: p.bwlimit,
+        keep_versions: p.keep_versions,
+        retention_days: p.retention_days,
+        checksum: p.checksum,
+        pre_cmd: p.pre_cmd,
+        post_cmd: p.post_cmd,
       }),
     });
     trackJob(r.job.job_id);
     toast(`Started ${state.batchQueue.length}-folder Batch Backup!`);
   } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function saveBatchProfile() {
+  if (!state.batchQueue.length) return toast('Add at least 1 folder pair to the Batch Queue first');
+  const p = currentPairPayload();
+  const name = document.getElementById('batchNameInput').value.trim() || `Batch Backup (${state.batchQueue.length} folders)`;
+  try {
+    await api('/api/profiles', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...p,
+        name,
+        batch_items: state.batchQueue,
+        schedule: document.getElementById('scheduleInput').value,
+        enabled: true,
+      }),
+    });
+    toast(`✓ Saved ${state.batchQueue.length}-folder Batch Job "${name}"!`);
+    await loadProfiles();
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function verifyCurrentPair() {
+  const btn = document.getElementById('verifyBtn');
+  btn.disabled = true;
+  const p = currentPairPayload();
+  document.getElementById('liveCard').style.display = 'block';
+  document.getElementById('progressSection').style.display = 'none';
+  document.getElementById('compareSection').style.display = 'block';
+  document.getElementById('stopJobBtn').style.display = 'none';
+  document.getElementById('liveTitle').textContent = '🛡️ Verifying Backup Integrity (Hash & Size Check)...';
+  document.getElementById('liveBadge').className = 'tag tag-run';
+  document.getElementById('liveBadge').textContent = 'VERIFYING';
+  document.getElementById('compareSummary').textContent = 'Checking source vs destination integrity...';
+  document.getElementById('compareBody').innerHTML = '';
+  try {
+    const r = await api('/api/tools/check', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_remote: p.source_remote,
+        source_path: p.source_path,
+        dest_remote: p.dest_remote,
+        dest_path: p.dest_path,
+        one_way: false,
+      }),
+    });
+    document.getElementById('liveTitle').textContent = `🛡️ Integrity Verify (${r.command}): ${r.source_spec} ⇄ ${r.dest_spec}`;
+    document.getElementById('liveBadge').className = r.status === 'ok' ? 'tag tag-ok' : 'tag tag-err';
+    document.getElementById('liveBadge').textContent = r.status === 'ok' ? '100% VERIFIED' : `${r.differences_count} ISSUE(S)`;
+    document.getElementById('compareSummary').innerHTML = r.status === 'ok'
+      ? `<b>✅ Backup integrity 100% verified!</b> (${r.matching_files} matching file(s), 0 differences)`
+      : `<b>⚠️ Found ${r.differences_count} difference(s)</b> (${r.matching_files} matching file(s))`;
+    document.getElementById('compareBody').innerHTML = (r.differences || []).map(d =>
+      `<tr><td><span class="tag tag-err">DIFF</span></td><td>${esc(d)}</td></tr>`
+    ).join('');
+  } catch (e) {
+    document.getElementById('liveBadge').className = 'tag tag-err';
+    document.getElementById('liveBadge').textContent = 'ERROR';
+    document.getElementById('compareSummary').textContent = e.message;
+  } finally { btn.disabled = false; }
 }
 
 async function runCompare() {
@@ -1547,15 +1836,18 @@ async function loadProfiles() {
   }
   tb.innerHTML = r.profiles.map(p => {
     const enabled = !!p.enabled;
+    let bCount = 0;
+    try { if (p.batch_items_json) bCount = JSON.parse(p.batch_items_json).length; } catch (_) {}
     return `
       <tr style="${enabled ? '' : 'opacity:0.6;'}">
-        <td><b>${esc(p.name)}</b> ${enabled ? '' : '<span class="tag tag-err">PAUSED</span>'}</td>
+        <td><b>${esc(p.name)}</b> ${bCount > 1 ? `<span class="tag tag-purple">📦 ${bCount} batches</span>` : ''} ${enabled ? '' : '<span class="tag tag-err">PAUSED</span>'}</td>
         <td style="font-size:12px;"><code>${esc(p.source_remote)}:${esc(p.source_path)}</code> → <code>${esc(p.dest_remote)}:${esc(p.dest_path)}</code></td>
         <td>
           <span class="tag tag-run">${esc(p.mode)}</span>
           <span class="tag ${p.schedule === 'realtime' ? 'tag-purple' : 'tag-warn'}">${esc(p.schedule)}</span>
-          ${p.keep_versions ? '<span class="tag tag-ok">♻️ Ver</span>' : ''}
+          ${p.keep_versions ? `<span class="tag tag-ok">♻️ Ver${p.retention_days ? ' ' + p.retention_days + 'd' : ''}</span>` : ''}
           ${p.checksum ? '<span class="tag tag-ok">✓ Hash</span>' : ''}
+          ${(p.pre_cmd || p.post_cmd) ? '<span class="tag tag-purple">🪝 Hook</span>' : ''}
         </td>
         <td style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${esc(p.last_status)}</span> ` : 'Never'} ${p.last_run_at ? esc(p.last_run_at.slice(0,16).replace('T',' ')) : ''}</td>
         <td class="row" style="flex-wrap:wrap;">
@@ -1615,11 +1907,29 @@ function loadIntoEditor(p) {
   document.getElementById('dstRemote').value = p.dest_remote;
   document.getElementById('dstPath').value = p.dest_path;
   document.getElementById('excludesInput').value = p.excludes || '';
+  document.getElementById('includesInput').value = p.includes || '';
+  document.getElementById('minSizeInput').value = p.min_size || '';
+  document.getElementById('maxSizeInput').value = p.max_size || '';
+  document.getElementById('maxAgeInput').value = p.max_age || '';
+  document.getElementById('transfersInput').value = p.transfers || 4;
+  document.getElementById('retentionDaysInput').value = p.retention_days || 0;
+  document.getElementById('preCmdInput').value = p.pre_cmd || '';
+  document.getElementById('postCmdInput').value = p.post_cmd || '';
   document.getElementById('bwlimitInput').value = p.bwlimit || '';
   document.getElementById('scheduleInput').value = p.schedule || 'manual';
   document.getElementById('profileNameInput').value = p.name;
   document.getElementById('keepVersionsChk').checked = !!p.keep_versions;
   document.getElementById('checksumChk').checked = !!p.checksum;
+  if (p.batch_items_json) {
+    try {
+      const items = JSON.parse(p.batch_items_json);
+      if (Array.isArray(items) && items.length) {
+        state.batchQueue = items;
+        document.getElementById('batchNameInput').value = p.name;
+        renderBatchQueue();
+      }
+    } catch (_) {}
+  }
   selectMode(p.mode);
   renderPresetChips();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1671,13 +1981,196 @@ function switchBottomTab(tab) {
   if (tab === 'history') loadHistory();
 }
 
-// ---------- Live OS Image Backup (UrBackup Bridge) ----------
+// ---------- Main Tabs, Deduplicated Snapshots & Pro Tools ----------
 function switchMainTab(tab) {
   document.getElementById('mainTabSync').classList.toggle('active', tab === 'sync');
+  document.getElementById('mainTabSnaps').classList.toggle('active', tab === 'snaps');
+  document.getElementById('mainTabTools').classList.toggle('active', tab === 'tools');
   document.getElementById('mainTabOs').classList.toggle('active', tab === 'os');
   document.getElementById('syncWorkspace').style.display = tab === 'sync' ? 'block' : 'none';
+  document.getElementById('snapshotsWorkspace').style.display = tab === 'snaps' ? 'block' : 'none';
+  document.getElementById('toolsWorkspace').style.display = tab === 'tools' ? 'block' : 'none';
   document.getElementById('osWorkspace').style.display = tab === 'os' ? 'block' : 'none';
   if (tab === 'os') loadUrBackupConfigAndStatus();
+  if (tab === 'tools') loadAnalyticsAndMounts();
+  if (tab === 'snaps') {
+    if (!document.getElementById('snapSrcPath').value) document.getElementById('snapSrcPath').value = state.defaultLocalPath || '';
+  }
+}
+
+async function createSnapshot() {
+  const btn = document.getElementById('snapCreateBtn');
+  const source_path = document.getElementById('snapSrcPath').value.trim();
+  const repo_path = document.getElementById('snapRepoPath').value.trim();
+  if (!source_path || !repo_path) return toast('Enter both Source Folder and Snapshot Repository Folder');
+  btn.disabled = true;
+  const box = document.getElementById('snapStatusBox');
+  box.style.display = 'block';
+  box.textContent = 'Creating deduplicated & compressed snapshot...';
+  try {
+    const r = await api('/api/snapshots/create', {
+      method: 'POST',
+      body: JSON.stringify({
+        source_path,
+        repo_path,
+        label: document.getElementById('snapLabel').value.trim() || 'Snapshot',
+        excludes: document.getElementById('snapExcludes').value.trim(),
+        cloud_remote: document.getElementById('snapCloudRemote').value,
+        cloud_path: document.getElementById('snapCloudPath').value.trim(),
+      }),
+    });
+    const s = r.snapshot;
+    box.innerHTML = `✅ <b>Snapshot <code>${esc(s.id)}</code> created in ${s.duration_sec}s!</b> ` +
+      `Files: <b>${s.files_count}</b> • Raw: <b>${fmtBytes(s.raw_bytes)}</b> • Stored New: <b>${fmtBytes(s.stored_new_bytes)}</b> ` +
+      `• Reused Chunks: <b>${s.reused_chunks}</b> • Space Saved: <b style="color:#6ee7b7;">${s.saved_percent}%</b>` +
+      (r.cloud_job ? ` • ☁️ Cloud mirror started!` : '');
+    toast('✓ Deduplicated snapshot created!');
+    await loadSnapshots();
+  } catch (e) {
+    box.textContent = `Error: ${e.message}`;
+    toast(`Error: ${e.message}`);
+  } finally { btn.disabled = false; }
+}
+
+async function loadSnapshots() {
+  const repo_path = document.getElementById('snapRepoPath').value.trim();
+  if (!repo_path) return toast('Enter Snapshot Repository Folder first');
+  try {
+    const r = await api('/api/snapshots/list', { method: 'POST', body: JSON.stringify({ repo_path }) });
+    document.getElementById('snapRepoStats').textContent =
+      `${r.snapshots.length} snapshot(s) • ${r.chunk_count} unique chunk(s) • Total Repo Size: ${fmtBytes(r.repo_bytes)}`;
+    const tb = document.getElementById('snapshotsBody');
+    if (!r.snapshots.length) {
+      tb.innerHTML = `<tr><td colspan="7" style="color:var(--muted);">No snapshots in this repository yet.</td></tr>`;
+      return;
+    }
+    tb.innerHTML = r.snapshots.map(s => `
+      <tr>
+        <td><b>${esc(s.label)}</b><div style="font-size:11px; color:var(--muted);"><code>${esc(s.id)}</code></div></td>
+        <td style="font-size:12px;">${esc((s.created_at || '').slice(0,19).replace('T',' '))}</td>
+        <td style="font-size:12px;"><code>${esc(s.source_path)}</code></td>
+        <td>${s.files_count}</td>
+        <td>${fmtBytes(s.raw_bytes)}</td>
+        <td><span class="tag tag-ok">${s.saved_percent}% saved</span></td>
+        <td><button class="btn btn-sm btn-green" onclick='restoreSnapshot(${JSON.stringify(s.id)})'>♻️ Restore</button></td>
+      </tr>`).join('');
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function restoreSnapshot(snapId) {
+  const repo_path = document.getElementById('snapRepoPath').value.trim();
+  const restore_path = prompt(`Enter local folder path to restore snapshot "${snapId}" into:`, (state.defaultLocalPath || '/tmp') + '/Restored_' + snapId.slice(-6));
+  if (!restore_path || !restore_path.trim()) return;
+  toast('Restoring & verifying SHA-256 chunks...');
+  try {
+    const r = await api('/api/snapshots/restore', {
+      method: 'POST',
+      body: JSON.stringify({ repo_path, snapshot_id: snapId, restore_path: restore_path.trim() }),
+    });
+    toast(`✅ Restored ${r.restored_files} file(s) (${fmtBytes(r.restored_bytes)}) to ${r.restore_path}!`);
+  } catch (e) { toast(`Restore error: ${e.message}`); }
+}
+
+async function verifySnapshotRepo() {
+  const repo_path = document.getElementById('snapRepoPath').value.trim();
+  if (!repo_path) return toast('Enter Snapshot Repository Folder first');
+  toast('Verifying all SHA-256 chunks in repository...');
+  try {
+    const r = await api('/api/snapshots/verify', { method: 'POST', body: JSON.stringify({ repo_path }) });
+    const box = document.getElementById('snapStatusBox');
+    box.style.display = 'block';
+    box.innerHTML = r.status === 'ok'
+      ? `✅ <b>Repository 100% Healthy!</b> Checked ${r.snapshots_checked} snapshot(s), verified <b>${r.chunks_verified}</b> chunk(s), 0 missing, 0 corrupt.`
+      : `❌ <b>Integrity issues found:</b> ${r.chunks_missing} missing, ${r.chunks_corrupt} corrupt out of ${r.chunks_verified + r.chunks_missing + r.chunks_corrupt} chunks.`;
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function pruneSnapshotRepo() {
+  const repo_path = document.getElementById('snapRepoPath').value.trim();
+  const keep_last = Math.max(1, Number(document.getElementById('snapKeepLast').value || 5));
+  if (!repo_path) return toast('Enter Snapshot Repository Folder first');
+  if (!confirm(`Prune old snapshots in "${repo_path}" and keep only the latest ${keep_last}?`)) return;
+  try {
+    const r = await api('/api/snapshots/prune', { method: 'POST', body: JSON.stringify({ repo_path, keep_last }) });
+    toast(`🧹 Pruned ${r.pruned_snapshots} snapshot(s), freed ${fmtBytes(r.freed_bytes)} (${r.pruned_chunks} chunks)`);
+    await loadSnapshots();
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function loadAnalyticsAndMounts() {
+  try {
+    const a = await api('/api/analytics');
+    document.getElementById('anRuns').textContent = `${a.total_runs} (${a.ok_runs} ok / ${a.err_runs} err)`;
+    document.getElementById('anRate').textContent = `${a.success_rate}%`;
+    document.getElementById('anBytes').textContent = fmtBytes(a.total_bytes);
+    document.getElementById('anFiles').textContent = `${a.total_files}`;
+    document.getElementById('anSched').textContent = `${a.scheduled_profiles} / ${a.realtime_profiles}`;
+    document.getElementById('anMounts').textContent = `${a.active_mounts}`;
+  } catch (_) {}
+  try {
+    const m = await api('/api/mounts');
+    const tb = document.getElementById('mountsBody');
+    if (!m.mounts.length) {
+      tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No active cloud mounts. Select a cloud account above to mount it as a local folder.</td></tr>`;
+      return;
+    }
+    tb.innerHTML = m.mounts.map(x => `
+      <tr>
+        <td><b>${esc(x.remote)}:${esc(x.remote_path)}</b></td>
+        <td><code>${esc(x.mount_point)}</code></td>
+        <td><span class="tag tag-run">${x.read_only ? 'READ-ONLY' : 'READ-WRITE'}</span></td>
+        <td><span class="tag ${x.status === 'mounted' ? 'tag-ok' : 'tag-err'}">${esc(x.status.toUpperCase())}</span></td>
+        <td><button class="btn btn-sm btn-red" onclick='stopCloudMount(${JSON.stringify(x.id)})'>⏏ Unmount</button></td>
+      </tr>`).join('');
+  } catch (_) {}
+}
+
+async function startCloudMount() {
+  const remote = document.getElementById('mntRemote').value;
+  const mount_point = document.getElementById('mntLocalPath').value.trim();
+  if (!remote || !mount_point) return toast('Select a Cloud Account and enter a Local Mount Folder');
+  toast(`Mounting ${remote} at ${mount_point}...`);
+  try {
+    await api('/api/mounts/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        remote,
+        remote_path: document.getElementById('mntRemotePath').value.trim(),
+        mount_point,
+        read_only: document.getElementById('mntReadOnly').checked,
+      }),
+    });
+    toast(`💿 Mounted ${remote} at ${mount_point}!`);
+    await loadAnalyticsAndMounts();
+  } catch (e) { toast(`Mount error: ${e.message}`); }
+}
+
+async function stopCloudMount(mid) {
+  try {
+    await api(`/api/mounts/${encodeURIComponent(mid)}/stop`, { method: 'POST' });
+    toast('⏏ Cloud drive unmounted');
+    await loadAnalyticsAndMounts();
+  } catch (e) { toast(`Error: ${e.message}`); }
+}
+
+async function runCloudDedupe() {
+  const remote = document.getElementById('dedupeRemote').value;
+  const path = document.getElementById('dedupePath').value.trim();
+  const mode = document.getElementById('dedupeMode').value;
+  const dry_run = document.getElementById('dedupeDryRun').checked;
+  const out = document.getElementById('dedupeOutput');
+  out.style.display = 'block';
+  out.textContent = `Running rclone dedupe (${mode}${dry_run ? ', dry-run' : ''})...`;
+  try {
+    const r = await api('/api/tools/dedupe', {
+      method: 'POST',
+      body: JSON.stringify({ remote, path, mode, dry_run }),
+    });
+    out.textContent = (r.output || []).join('\n') || '✓ No duplicate files found!';
+    toast(r.status === 'ok' ? '✓ Dedupe scan finished!' : 'Dedupe finished with warnings');
+  } catch (e) {
+    out.textContent = `Error: ${e.message}`;
+  }
 }
 
 function fmtEpoch(ts) {
