@@ -154,9 +154,23 @@
     .chip-static { cursor: default; }
     .chip-static:hover { border-color: var(--border); color: var(--muted); }
     .mode-grid {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0;
     }
-    @media (max-width: 720px) { .mode-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 980px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 600px) { .mode-grid { grid-template-columns: 1fr; } }
+    .step-strip {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      font-size: 12px; color: var(--muted);
+    }
+    .step-pill {
+      padding: 3px 9px; border-radius: 999px; background: var(--panel-2);
+      border: 1px solid var(--border); font-weight: 600; color: var(--text);
+    }
+    .dir-indicator {
+      font-size: 11px; color: var(--muted); text-align: center; margin-top: 5px; font-weight: 700;
+    }
+    .swap-col { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .cmp-arrow { font-weight: 800; font-size: 12px; white-space: nowrap; }
     .mode-opt {
       background: var(--panel-2); border: 2px solid var(--border); border-radius: 10px;
       padding: 10px 12px; cursor: pointer; transition: .15s;
@@ -340,7 +354,7 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.7.1</span></h1>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.8.0</span></h1>
         <small>Universal Dual-Pane Backup • Dedup Snapshots • Cloud Mount • 70+ Clouds</small>
       </div>
     </div>
@@ -367,8 +381,12 @@
     <!-- DUAL-PANE VISUAL SYNC WORKSPACE -->
     <div class="card">
       <div class="card-title">
-        <span>⚡ Quick Backup &amp; Sync (Dual-Pane Visual Workspace)</span>
-        <span style="font-size:12px; color:var(--muted);">Select Left (Source) &amp; Right (Destination) → Compare, Start Backup, or Add to Multi-Folder Batch</span>
+        <span>⚡ Quick Backup &amp; Sync</span>
+        <div class="step-strip">
+          <span class="step-pill">① Pick Folders</span> →
+          <span class="step-pill">② Compare</span> →
+          <span class="step-pill">③ Sync</span>
+        </div>
       </div>
 
       <div class="dual-pane">
@@ -392,9 +410,10 @@
           <div id="srcPresets" class="chips"></div>
         </div>
 
-        <!-- CENTER SWAP -->
+        <!-- CENTER DIRECTION & SWAP -->
         <div class="swap-col">
-          <button class="swap-btn" title="Swap Left &amp; Right" onclick="swapSides()">⇄</button>
+          <button class="swap-btn" id="swapBtn" title="Click to swap Left &amp; Right" onclick="swapSides()">→</button>
+          <div class="dir-indicator" id="dirIndicator">COPY</div>
         </div>
 
         <!-- RIGHT PANE (DESTINATION) -->
@@ -418,62 +437,66 @@
         </div>
       </div>
 
-      <!-- SYNC MODE SELECTOR -->
+      <!-- 4 CLASSIC SYNC MODES (FREEFILESYNC-STYLE) -->
       <div class="mode-grid">
         <div class="mode-opt active" data-mode="copy" onclick="selectMode('copy')">
-          <b>🛡️ Safe Backup (Copy)</b>
-          <small>Copies new &amp; updated files Left → Right. Never deletes destination files.</small>
+          <b>🛡️ Safe Copy</b>
+          <small>Copies new &amp; changed files Left → Right. Never deletes destination files.</small>
+        </div>
+        <div class="mode-opt" data-mode="update" onclick="selectMode('update')">
+          <b>⬆️ Update (Newer Only)</b>
+          <small>Copies only new or newer files Left → Right. Never overwrites newer files.</small>
         </div>
         <div class="mode-opt" data-mode="mirror" onclick="selectMode('mirror')">
-          <b>🪞 Exact Mirror (Sync)</b>
-          <small>Makes Right an exact 1:1 copy of Left (deletes removed files on Right).</small>
+          <b>🪞 Exact Mirror (1:1)</b>
+          <small>Makes Right an exact 1:1 copy of Left (deletes extra files on Right).</small>
         </div>
         <div class="mode-opt" data-mode="twoway" onclick="selectMode('twoway')">
-          <b>⇄ Two-Way Sync (Bisync)</b>
+          <b>⇄ Two-Way Sync</b>
           <small>Syncs changes in both directions between Left and Right.</small>
         </div>
       </div>
 
-      <!-- OPTIONAL FILTERS & SCHEDULE -->
-      <div class="extra-opts">
-        <div>
-          <label>Exclude Patterns (comma separated, optional)</label>
-          <input id="excludesInput" placeholder="e.g. *.tmp, node_modules/**, .git/**" />
-        </div>
-        <div>
-          <label>Speed Limit / Timetable (optional)</label>
-          <input id="bwlimitInput" placeholder="e.g. 10M or 08:00,2M 22:00,off" />
-        </div>
-        <div>
-          <label>Auto Schedule (when saving job)</label>
-          <select id="scheduleInput">
-            <option value="manual">Manual Only</option>
-            <option value="realtime">⚡ Real-Time Watch (Auto-Sync on Change)</option>
-            <option value="hourly">Every Hour</option>
-            <option value="every_6h">Every 6 Hours</option>
-            <option value="daily_02:00">Daily at 02:00 AM</option>
-            <option value="weekly_sun_03:00">Weekly (Sunday 03:00 AM)</option>
-          </select>
-        </div>
-      </div>
-
-      <!-- ENTERPRISE PROTECTION TOGGLES -->
-      <div class="row" style="margin-top:10px; flex-wrap:wrap;">
-        <label class="chk-row" title="Archives overwritten or deleted destination files into <dest>_versions/YYYY-MM-DD_HHMMSS instead of permanently deleting them">
-          <input type="checkbox" id="keepVersionsChk" />
-          ♻️ Keep Old Versions (<code>_versions</code>)
-        </label>
-        <label class="chk-row" title="Compares file hash checksums instead of only modified timestamp and size">
-          <input type="checkbox" id="checksumChk" />
-          ✓ Verify Checksum (Hash Integrity)
-        </label>
-      </div>
-
-      <!-- ADVANCED FILTERS, RETENTION, PARALLEL TRANSFERS & HOOKS -->
-      <details style="margin-top:10px; background:var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
-        <summary style="cursor:pointer; font-size:12px; font-weight:600; color:#93c5fd;">
-          ⚙️ Advanced Filters, Retention Policy, Parallel Transfers (1–16) &amp; Pre/Post Hooks
+      <!-- CLEAN COLLAPSIBLE SYNC OPTIONS (KEEPS MAIN SCREEN SIMPLE & CALM) -->
+      <details id="syncOptionsDetails" style="margin-top:8px; background:var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:600; color:#93c5fd; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+          <span>⚙️ Sync Options, Schedule, Versioning, Filters &amp; Hooks</span>
+          <span id="activeOptsSummary" style="font-size:11.5px; color:var(--muted); font-weight:500;">Default: Manual • 4 Parallel Transfers</span>
         </summary>
+
+        <div class="extra-opts" style="margin-top:12px;">
+          <div>
+            <label>Exclude Patterns (comma separated, optional)</label>
+            <input id="excludesInput" placeholder="e.g. *.tmp, node_modules/**, .git/**" oninput="updateOptsSummary()" />
+          </div>
+          <div>
+            <label>Speed Limit / Timetable (optional)</label>
+            <input id="bwlimitInput" placeholder="e.g. 10M or 08:00,2M 22:00,off" oninput="updateOptsSummary()" />
+          </div>
+          <div>
+            <label>Auto Schedule (when saving job)</label>
+            <select id="scheduleInput" onchange="updateOptsSummary()">
+              <option value="manual">Manual Only</option>
+              <option value="realtime">⚡ Real-Time Watch (Auto-Sync on Change)</option>
+              <option value="hourly">Every Hour</option>
+              <option value="every_6h">Every 6 Hours</option>
+              <option value="daily_02:00">Daily at 02:00 AM</option>
+              <option value="weekly_sun_03:00">Weekly (Sunday 03:00 AM)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:10px; flex-wrap:wrap;">
+          <label class="chk-row" title="Archives overwritten or deleted destination files into <dest>_versions/YYYY-MM-DD_HHMMSS instead of permanently deleting them">
+            <input type="checkbox" id="keepVersionsChk" onchange="updateOptsSummary()" />
+            ♻️ Keep Old Versions (<code>_versions</code>)
+          </label>
+          <label class="chk-row" title="Compares file hash checksums instead of only modified timestamp and size">
+            <input type="checkbox" id="checksumChk" onchange="updateOptsSummary()" />
+            ✓ Verify Checksum (Hash Integrity)
+          </label>
+        </div>
+
         <div class="extra-opts grid-adv-1">
           <div>
             <label>Include Only Patterns (optional)</label>
@@ -495,11 +518,11 @@
         <div class="extra-opts grid-adv-2">
           <div>
             <label>Parallel Transfers (1–16)</label>
-            <input id="transfersInput" type="number" min="1" max="16" value="4" />
+            <input id="transfersInput" type="number" min="1" max="16" value="4" onchange="updateOptsSummary()" />
           </div>
           <div>
             <label>Version Retention (Days, 0=Forever)</label>
-            <input id="retentionDaysInput" type="number" min="0" max="3650" value="0" />
+            <input id="retentionDaysInput" type="number" min="0" max="3650" value="0" onchange="updateOptsSummary()" />
           </div>
           <div>
             <label>Pre-Backup Hook Command (optional)</label>
@@ -515,12 +538,12 @@
       <div class="action-bar">
         <div class="row" style="flex-wrap:wrap;">
           <button class="btn btn-amber" id="compareBtn" onclick="runCompare()">🔍 Compare (Preview)</button>
-          <button class="btn btn-green" id="startBtn" onclick="startSync()">▶ Start Backup / Sync</button>
-          <button class="btn btn-purple" onclick="addToBatchQueue()">➕ Add to Batch Queue</button>
-          <button class="btn" id="verifyBtn" onclick="verifyCurrentPair()">🛡️ Verify Integrity</button>
+          <button class="btn btn-green" id="startBtn" onclick="startSmartSync()">▶ Start Backup / Sync</button>
+          <button class="btn btn-purple" onclick="addToBatchQueue()">➕ Add Folder Pair</button>
+          <button class="btn" id="verifyBtn" onclick="verifyCurrentPair()">🛡️ Verify</button>
         </div>
         <div class="row" style="flex-wrap:wrap;">
-          <input id="profileNameInput" style="width:220px;" placeholder="Job name (e.g. Docs → OneDrive)" />
+          <input id="profileNameInput" style="width:210px;" placeholder="Job name (e.g. Docs → OneDrive)" />
           <button class="btn btn-primary" onclick="saveProfile()">💾 Save Job</button>
         </div>
       </div>
@@ -528,11 +551,10 @@
       <!-- MULTI-FOLDER BATCH QUEUE -->
       <div id="batchQueueBox" class="batch-queue-box" style="display:none;">
         <div class="row" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:8px;">
-          <b>📦 Multi-Folder Batch Queue (<span id="batchQueueCount">0</span> batches)</b>
+          <b>📦 Queued Folder Pairs (<span id="batchQueueCount">0</span> batches — clicking Start Sync above runs all)</b>
           <div class="row" style="flex-wrap:wrap;">
-            <input id="batchNameInput" style="width:210px;" value="Multi-Folder Batch Backup" placeholder="Batch run title" />
-            <button class="btn btn-green btn-sm" onclick="startBatchSync()">▶ Run All Batches</button>
-            <button class="btn btn-primary btn-sm" onclick="saveBatchProfile()">💾 Save Batch as Scheduled Job</button>
+            <input id="batchNameInput" style="width:200px;" value="Multi-Folder Batch Backup" placeholder="Batch run title" />
+            <button class="btn btn-primary btn-sm" onclick="saveBatchProfile()">💾 Save Batch Job</button>
             <button class="btn btn-sm" onclick="clearBatchQueue()">Clear Queue</button>
           </div>
         </div>
@@ -579,10 +601,13 @@
       </div>
 
       <div id="compareSection" style="display:none;">
-        <div id="compareSummary" style="margin-bottom:10px; font-size:13px;"></div>
-        <div style="max-height:260px; overflow:auto;">
+        <div class="row" style="justify-content:space-between; flex-wrap:wrap; margin-bottom:10px;">
+          <div id="compareSummary" style="font-size:13px;"></div>
+          <button id="compareSyncNowBtn" class="btn btn-green btn-sm" style="display:none;" onclick="startSmartSync()">▶ Sync These Changes Now</button>
+        </div>
+        <div style="max-height:300px; overflow:auto;">
           <table>
-            <thead><tr><th>Action</th><th>File</th></tr></thead>
+            <thead><tr><th style="width:43%;">LEFT — Source File</th><th style="width:14%; text-align:center;">Action</th><th style="width:43%;">RIGHT — Destination</th></tr></thead>
             <tbody id="compareBody"></tbody>
           </table>
         </div>
@@ -886,11 +911,12 @@
         <input id="browserCurrentPath" readonly />
         <button class="btn btn-sm" onclick="browserNewFolder()">+ New Folder</button>
       </div>
-      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+      <div class="row" style="justify-content:space-between; margin-bottom:6px; flex-wrap:wrap;">
         <label class="chk-row">
           <input type="checkbox" id="browserShowFiles" onchange="loadBrowser(state.browserPath)" />
-          📄 Show Files (for 1-Click Single-File Download / Restore)
+          📄 Show Files (1-Click Restore)
         </label>
+        <input id="browserFilterInput" style="width:210px; padding:5px 9px;" placeholder="🔍 Filter folders / files..." oninput="filterBrowserList()" />
         <span id="browserCount" style="font-size:12px; color:var(--muted);"></span>
       </div>
       <div id="browserList" class="folder-list"></div>
@@ -1298,6 +1324,51 @@ function selectMode(m) {
   document.querySelectorAll('.mode-opt').forEach(el => {
     el.classList.toggle('active', el.dataset.mode === m);
   });
+  const btn = document.getElementById('swapBtn');
+  const ind = document.getElementById('dirIndicator');
+  if (btn && ind) {
+    if (m === 'update') { btn.textContent = '⤴'; ind.textContent = 'UPDATE'; }
+    else if (m === 'mirror') { btn.textContent = '⇒'; ind.textContent = 'MIRROR'; }
+    else if (m === 'twoway') { btn.textContent = '⇄'; ind.textContent = '2-WAY'; }
+    else { btn.textContent = '→'; ind.textContent = 'COPY'; }
+  }
+}
+
+function updateOptsSummary() {
+  const parts = [];
+  const sched = document.getElementById('scheduleInput')?.value || 'manual';
+  const tr = document.getElementById('transfersInput')?.value || '4';
+  const kv = document.getElementById('keepVersionsChk')?.checked;
+  const ret = Number(document.getElementById('retentionDaysInput')?.value || 0);
+  const chk = document.getElementById('checksumChk')?.checked;
+  const bw = (document.getElementById('bwlimitInput')?.value || '').trim();
+  const exc = (document.getElementById('excludesInput')?.value || '').trim();
+  parts.push(sched === 'manual' ? 'Manual' : sched);
+  parts.push(`${tr} Threads`);
+  if (kv) parts.push(ret > 0 ? `♻️ Versions (${ret}d)` : '♻️ Versions');
+  if (chk) parts.push('✓ Checksum');
+  if (bw) parts.push(`Limit ${bw}`);
+  if (exc) parts.push('Excludes ON');
+  const el = document.getElementById('activeOptsSummary');
+  if (el) el.textContent = parts.join(' • ');
+}
+
+function quickConnectCloud(provider, tab = 'cloud') {
+  openAccountModal();
+  switchModalTab(tab);
+  if (tab === 'cloud' && provider) {
+    document.getElementById('oauthProvider').value = provider;
+    onOauthProviderChange();
+  }
+}
+
+function filterBrowserList() {
+  const q = (document.getElementById('browserFilterInput').value || '').trim().toLowerCase();
+  const list = document.getElementById('browserList');
+  if (!list) return;
+  [...list.querySelectorAll('.folder-item')].forEach(el => {
+    el.style.display = (!q || el.textContent.toLowerCase().includes(q)) ? '' : 'none';
+  });
 }
 
 function swapSides() {
@@ -1366,7 +1437,7 @@ function renderPresetChips() {
         <span class="chip" onclick="document.getElementById('${side}Path').value='CSI_Backups'">CSI_Backups</span>`;
       return;
     }
-    box.innerHTML = state.presets.map(p =>
+    box.innerHTML = state.presets.slice(0, 6).map(p =>
       `<span class="chip" onclick='document.getElementById("${side}Path").value=${JSON.stringify(p.path)}'>${esc(p.label.split(' (')[0])}</span>`
     ).join('');
   });
@@ -1375,7 +1446,19 @@ function renderPresetChips() {
 function renderAccounts() {
   const grid = document.getElementById('accountsGrid');
   if (!state.remotes.length) {
-    grid.innerHTML = `<div style="color:var(--muted); font-size:13px;">No cloud or remote accounts connected yet. Click <b>+ Connect Account / Cloud / PC</b> above to add OneDrive, Google Drive, SFTP, SMB, Nextcloud, or an Encrypted Vault.</div>`;
+    grid.innerHTML = `
+      <div style="grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 14px; background:var(--panel-2); border:1px dashed var(--border); border-radius:10px;">
+        <div style="font-size:13px; color:var(--muted);">
+          <b style="color:var(--text);">No cloud accounts connected yet.</b> Connect your cloud or remote PC in 10 seconds:
+        </div>
+        <div class="row" style="flex-wrap:wrap;">
+          <button class="btn btn-sm btn-primary" onclick="quickConnectCloud('onedrive', 'cloud')">☁️ OneDrive</button>
+          <button class="btn btn-sm btn-green" onclick="quickConnectCloud('drive', 'cloud')">☁️ Google Drive</button>
+          <button class="btn btn-sm" onclick="quickConnectCloud('dropbox', 'cloud')">☁️ Dropbox</button>
+          <button class="btn btn-sm" onclick="quickConnectCloud('', 'remote')">🖥️ PC / NAS / S3</button>
+          <button class="btn btn-sm btn-purple" onclick="quickConnectCloud('', 'all')">🌐 All 70+ Clouds</button>
+        </div>
+      </div>`;
     return;
   }
   grid.innerHTML = state.remotes.map(r => `
@@ -1467,6 +1550,8 @@ async function openBrowserForInput(inputId, remoteOrSelectId) {
 
 async function loadBrowser(path) {
   const showFiles = document.getElementById('browserShowFiles').checked;
+  const fInp = document.getElementById('browserFilterInput');
+  if (fInp) fInp.value = '';
   document.getElementById('browserTitle').textContent = `📁 Browse: ${state.browserRemote === 'local' ? 'This Computer' : state.browserRemote}`;
   document.getElementById('browserCurrentPath').value = path || '/';
   const list = document.getElementById('browserList');
@@ -1900,7 +1985,13 @@ function renderBatchQueue() {
   const box = document.getElementById('batchQueueBox');
   const cnt = document.getElementById('batchQueueCount');
   const list = document.getElementById('batchQueueList');
+  const startBtn = document.getElementById('startBtn');
   cnt.textContent = state.batchQueue.length;
+  if (startBtn) {
+    startBtn.textContent = state.batchQueue.length
+      ? `▶ Start Sync (${state.batchQueue.length} Folder${state.batchQueue.length > 1 ? 's' : ''})`
+      : '▶ Start Backup / Sync';
+  }
   if (!state.batchQueue.length) {
     box.style.display = 'none';
     return;
@@ -1919,6 +2010,30 @@ function renderBatchQueue() {
       <button class="btn btn-sm btn-red" onclick="removeBatchItem(${idx})">✕</button>
     </div>`;
   }).join('');
+}
+
+function validatePairNotIdentical(p) {
+  if (p.source_remote === p.dest_remote && (p.source_path || '').replace(/[\\/]+$/, '') === (p.dest_path || '').replace(/[\\/]+$/, '')) {
+    toast('⚠️ Source and Destination cannot be the exact same folder!', 'toast-warn');
+    return false;
+  }
+  return true;
+}
+
+async function startSmartSync() {
+  if (state.batchQueue.length > 0) {
+    const hasMirror = state.batchQueue.some(x => x.mode === 'mirror');
+    if (hasMirror && !confirm(`⚠️ One or more queued folders use Exact Mirror mode, which DELETES extra destination files not in Source.\n\nStart ${state.batchQueue.length}-folder batch sync?`)) {
+      return;
+    }
+    return await startBatchSync();
+  }
+  const p = currentPairPayload();
+  if (!validatePairNotIdentical(p)) return;
+  if (p.mode === 'mirror' && !confirm(`⚠️ Exact Mirror mode will DELETE files in Destination (${p.dest_remote}:${p.dest_path}) that do not exist in Source.\n\nContinue?`)) {
+    return;
+  }
+  return await startSync();
 }
 
 async function startBatchSync() {
@@ -2000,7 +2115,7 @@ async function verifyCurrentPair() {
       ? `<b>✅ Backup integrity 100% verified!</b> (${r.matching_files} matching file(s), 0 differences)`
       : `<b>⚠️ Found ${r.differences_count} difference(s)</b> (${r.matching_files} matching file(s))`;
     document.getElementById('compareBody').innerHTML = (r.differences || []).map(d =>
-      `<tr><td><span class="tag tag-err">DIFF</span></td><td>${esc(d)}</td></tr>`
+      `<tr><td colspan="2">${esc(d)}</td><td style="text-align:center;"><span class="tag tag-err">DIFF</span></td></tr>`
     ).join('');
   } catch (e) {
     document.getElementById('liveBadge').className = 'tag tag-err';
@@ -2010,28 +2125,44 @@ async function verifyCurrentPair() {
 }
 
 async function runCompare() {
+  const p = currentPairPayload();
+  if (!validatePairNotIdentical(p)) return;
   const btn = document.getElementById('compareBtn');
   btn.disabled = true;
   document.getElementById('liveCard').style.display = 'block';
   document.getElementById('progressSection').style.display = 'none';
   document.getElementById('compareSection').style.display = 'block';
   document.getElementById('stopJobBtn').style.display = 'none';
+  document.getElementById('compareSyncNowBtn').style.display = 'none';
   document.getElementById('liveTitle').textContent = '🔍 Comparing Source vs Destination (Dry-Run)...';
   document.getElementById('liveBadge').className = 'tag tag-run';
   document.getElementById('liveBadge').textContent = 'COMPARING';
   document.getElementById('compareBody').innerHTML = '';
   document.getElementById('compareSummary').textContent = 'Scanning files...';
+  document.getElementById('liveCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   try {
-    const r = await api('/api/compare', { method: 'POST', body: JSON.stringify(currentPairPayload()) });
-    document.getElementById('liveTitle').textContent = `🔍 Compare Preview: ${r.source_spec} → ${r.dest_spec}`;
+    const r = await api('/api/compare', { method: 'POST', body: JSON.stringify(p) });
+    document.getElementById('liveTitle').textContent = `🔍 Compare Preview (${r.mode.toUpperCase()}): ${r.source_spec} ⇄ ${r.dest_spec}`;
     document.getElementById('liveBadge').className = 'tag tag-ok';
     document.getElementById('liveBadge').textContent = `${r.total_changes} CHANGES`;
-    document.getElementById('compareSummary').innerHTML = r.total_changes === 0
-      ? '<b>✓ Already in sync!</b> No files need to be copied or updated.'
-      : `<b>${r.total_changes}</b> file change(s) ready to sync. ${r.note ? `<span style="color:var(--muted);">(${esc(r.note)})</span>` : ''}`;
+    if (r.total_changes === 0) {
+      document.getElementById('compareSummary').innerHTML = '<b>✓ Already 100% in sync!</b> No files need to be copied, updated, or deleted.';
+    } else {
+      document.getElementById('compareSyncNowBtn').style.display = 'inline-flex';
+      document.getElementById('compareSummary').innerHTML =
+        `<span class="tag tag-ok">+${r.copy_count ?? 0} Copy</span> ` +
+        `<span class="tag tag-warn">↻ ${r.update_count ?? 0} Update</span> ` +
+        `<span class="tag tag-err">✕ ${r.delete_count ?? 0} Delete</span>` +
+        (r.note ? ` <span style="color:var(--muted); font-size:12px;">(${esc(r.note)})</span>` : '');
+    }
     document.getElementById('compareBody').innerHTML = r.changes.map(c => {
-      const cls = c.action === 'DELETE' ? 'tag-err' : (c.action === 'UPDATE' ? 'tag-warn' : 'tag-ok');
-      return `<tr><td><span class="tag ${cls}">${esc(c.action)}</span></td><td>${esc(c.file)}</td></tr>`;
+      if (c.action === 'DELETE') {
+        return `<tr><td style="color:var(--muted); font-style:italic;">(removed on source)</td><td style="text-align:center;"><span class="tag tag-err cmp-arrow">✕ DELETE</span></td><td>📄 ${esc(c.file)}</td></tr>`;
+      }
+      if (c.action === 'UPDATE') {
+        return `<tr><td>📄 ${esc(c.file)}</td><td style="text-align:center;"><span class="tag tag-warn cmp-arrow">↻ UPDATE →</span></td><td>📄 ${esc(c.file)} <small style="color:var(--muted);">(overwrite)</small></td></tr>`;
+      }
+      return `<tr><td>📄 ${esc(c.file)}</td><td style="text-align:center;"><span class="tag tag-ok cmp-arrow">→ COPY →</span></td><td style="color:var(--muted); font-style:italic;">(new file)</td></tr>`;
     }).join('');
   } catch (e) {
     document.getElementById('liveBadge').className = 'tag tag-err';
@@ -2044,7 +2175,7 @@ async function startSync() {
   try {
     const r = await api('/api/jobs/run', { method: 'POST', body: JSON.stringify(currentPairPayload()) });
     trackJob(r.job.job_id);
-    toast('Backup / Sync started!');
+    toast('✓ Backup / Sync started!');
   } catch (e) { toast(`Error: ${e.message}`); }
 }
 
@@ -2053,6 +2184,7 @@ function trackJob(jobId) {
   document.getElementById('liveCard').style.display = 'block';
   document.getElementById('compareSection').style.display = 'none';
   document.getElementById('progressSection').style.display = 'block';
+  document.getElementById('liveCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   if (state.pollTimer) clearInterval(state.pollTimer);
   pollJobs();
   state.pollTimer = setInterval(pollJobs, 1000);
@@ -2156,12 +2288,15 @@ async function pollJobs() {
     const stopBtn = document.getElementById('stopJobBtn');
     if (job.status === 'running') {
       badge.className = 'tag tag-run'; badge.textContent = 'RUNNING'; stopBtn.style.display = 'inline-flex';
+      document.title = `${Math.round(Number(job.percent || 0))}% — CSI CloudSync`;
     } else {
       clearInterval(state.pollTimer);
       state.pollTimer = null;
       stopBtn.style.display = 'none';
       badge.className = job.status === 'success' ? 'tag tag-ok' : 'tag tag-err';
       badge.textContent = job.status.toUpperCase();
+      document.title = job.status === 'success' ? '✅ Done — CSI CloudSync' : '⚠️ Finished — CSI CloudSync';
+      setTimeout(() => { document.title = 'CSI CloudSync — Universal Backup & Sync'; }, 8000);
       loadProfiles(); loadHistory();
     }
   } catch (_) {}
@@ -2292,6 +2427,7 @@ function loadIntoEditor(p) {
     } catch (_) {}
   }
   selectMode(p.mode);
+  updateOptsSummary();
   renderPresetChips();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }

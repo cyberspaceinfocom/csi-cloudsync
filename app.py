@@ -559,6 +559,8 @@ def _build_sync_args(
 ) -> list[str]:
     if mode == "mirror":
         cmd = ["sync", source_spec, dest_spec]
+    elif mode == "update":
+        cmd = ["copy", source_spec, dest_spec, "--update"]
     elif mode == "twoway":
         cmd = ["bisync", source_spec, dest_spec, "--create-empty-src-dirs", "--recover"]
         if bisync_resync:
@@ -572,7 +574,7 @@ def _build_sync_args(
         cmd.append("--dry-run")
     if checksum:
         cmd.append("--checksum")
-    if keep_versions and mode in ("copy", "mirror") and not dry_run:
+    if keep_versions and mode in ("copy", "update", "mirror") and not dry_run:
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         clean_dst = dest_spec.rstrip("/\\")
         bdir = f"{clean_dst}_versions/{stamp}" if not clean_dst.endswith(":") else f"{clean_dst}_versions/{stamp}"
@@ -1455,7 +1457,7 @@ class SyncPairRequest(BaseModel):
     source_path: str
     dest_remote: str
     dest_path: str
-    mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
+    mode: str = Field(default="copy", pattern="^(copy|update|mirror|twoway)$")
     excludes: str = ""
     includes: str = ""
     min_size: str = ""
@@ -1477,7 +1479,7 @@ class BatchPairItem(BaseModel):
     source_path: str
     dest_remote: str
     dest_path: str
-    mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
+    mode: str = Field(default="copy", pattern="^(copy|update|mirror|twoway)$")
 
 
 class BatchRunRequest(BaseModel):
@@ -1504,7 +1506,7 @@ class ProfileCreateRequest(BaseModel):
     source_path: str
     dest_remote: str
     dest_path: str
-    mode: str = Field(default="copy", pattern="^(copy|mirror|twoway)$")
+    mode: str = Field(default="copy", pattern="^(copy|update|mirror|twoway)$")
     excludes: str = ""
     includes: str = ""
     min_size: str = ""
@@ -1573,7 +1575,7 @@ async def bootstrap() -> dict[str, Any]:
     presets = _discover_local_presets()
     return {
         "status": "ok",
-        "version": "1.7.1",
+        "version": "1.8.0",
         "platform": "windows" if IS_WINDOWS else ("macos" if IS_MACOS else "linux"),
         "hostname": socket.gethostname(),
         "auth_enabled": bool(AUTH_PASSWORD),
@@ -2085,6 +2087,9 @@ async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:
         "dest_spec": dst,
         "mode": req.mode,
         "total_changes": len(changes),
+        "copy_count": sum(1 for c in changes if c["action"] == "COPY"),
+        "update_count": sum(1 for c in changes if c["action"] == "UPDATE"),
+        "delete_count": sum(1 for c in changes if c["action"] == "DELETE"),
         "changes": changes[:200],
         "note": "In Two-Way mode, preview shows Left -> Right changes; real run syncs both directions." if req.mode == "twoway" else "",
     }
@@ -2208,7 +2213,7 @@ async def list_profiles() -> dict[str, Any]:
 async def export_profiles() -> dict[str, Any]:
     with _db() as conn:
         rows = [dict(r) for r in conn.execute("SELECT * FROM sync_profiles ORDER BY created_at DESC").fetchall()]
-    return {"exported_at": _utc_now(), "version": "1.7.1", "profiles": rows}
+    return {"exported_at": _utc_now(), "version": "1.8.0", "profiles": rows}
 
 
 @app.post("/api/profiles/import", dependencies=[Depends(require_auth)])
