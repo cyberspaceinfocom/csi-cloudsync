@@ -1,5 +1,11 @@
 # CSI CloudSync
 
+[![Latest Release](https://img.shields.io/github/v/release/cyberspaceinfocom/csi-cloudsync?style=flat-square&logo=github)](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)
+[![Total Downloads](https://img.shields.io/github/downloads/cyberspaceinfocom/csi-cloudsync/total?style=flat-square&color=2ea44f)](https://github.com/cyberspaceinfocom/csi-cloudsync/releases)
+[![GitHub Stars](https://img.shields.io/github/stars/cyberspaceinfocom/csi-cloudsync?style=flat-square)](https://github.com/cyberspaceinfocom/csi-cloudsync/stargazers)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Docker-0ea5e9?style=flat-square)](https://github.com/cyberspaceinfocom/csi-cloudsync/releases/latest)
+
 **Dual-Pane Visual Universal Backup & Sync Web App powered by `rclone`.**
 
 Built by **Cyber Space Infocom** (`www.cyberspaceinfocom.com`) for **Windows (`.exe`, `.msi`, `.zip`), Linux (`.deb`, `.rpm`), macOS (`.dmg`, `.pkg`, `.zip` for Apple Silicon & Intel), and Docker** — sync across **same PC, same LAN, remote networks, VPNs, and any cloud storage** with zero CLI commands.
