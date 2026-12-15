@@ -323,6 +323,51 @@
     .toast.toast-ok { border-color: var(--green); }
     .toast.toast-err { border-color: var(--red); }
     .toast.toast-warn { border-color: var(--amber); }
+
+    /* Hasleo / Rescuezilla Visual System & Disk Backup UI */
+    .sys-mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
+    .sys-mode-card {
+      background: var(--panel-2); border: 2px solid var(--border); border-radius: 12px;
+      padding: 14px 16px; cursor: pointer; transition: all .15s ease;
+    }
+    .sys-mode-card:hover { border-color: var(--blue); transform: translateY(-1px); }
+    .sys-mode-card.active { border-color: var(--blue); background: rgba(37,99,235,.14); box-shadow: 0 0 0 3px rgba(59,130,246,.16); }
+    .sys-mode-title { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .sys-mode-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .disk-card {
+      background: var(--panel-2); border: 2px solid var(--border); border-radius: 12px;
+      padding: 14px; margin-bottom: 12px; transition: border-color .15s ease;
+    }
+    .disk-card.selected-disk { border-color: var(--blue); }
+    .disk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .disk-bar {
+      display: flex; width: 100%; height: 22px; border-radius: 7px; overflow: hidden;
+      background: var(--bg); border: 1px solid var(--border); margin-bottom: 10px;
+    }
+    .disk-seg {
+      display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700;
+      color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 5px;
+      border-right: 1px solid rgba(0,0,0,.35); min-width: 28px;
+    }
+    .seg-efi { background: #d97706; }
+    .seg-boot { background: #7c3aed; }
+    .seg-os_root { background: #2563eb; }
+    .seg-home { background: #0891b2; }
+    .seg-data { background: #059669; }
+    .seg-swap { background: #475569; }
+    .dest-chips { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+    .dest-chip {
+      background: var(--panel-2); border: 1.5px solid var(--border); border-radius: 10px;
+      padding: 10px 14px; cursor: pointer; font-size: 12.5px; transition: all .15s ease;
+      display: flex; flex-direction: column; gap: 2px; min-width: 190px;
+    }
+    .dest-chip:hover { border-color: var(--green); }
+    .dest-chip.active { border-color: var(--green); background: rgba(16,185,129,.14); }
+    .sys-log-box {
+      background: #070d19; color: #cbd5e1; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+      max-height: 220px; overflow: auto; white-space: pre-wrap; margin-top: 10px;
+    }
   </style>
 </head>
 <body>
@@ -354,8 +399,8 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.8.0</span></h1>
-        <small>Universal Dual-Pane Backup • Dedup Snapshots • Cloud Mount • 70+ Clouds</small>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.12.0</span></h1>
+        <small>Visual Dual-Pane Sync • System &amp; Disk Backup (EFI + OS) • Snapshots • 70+ Clouds</small>
       </div>
     </div>
     <div class="top-actions">
@@ -372,9 +417,9 @@
     <!-- MAIN MODE NAVIGATION -->
     <div class="tabs" style="margin-bottom:16px;">
       <div class="tab active" id="mainTabSync" onclick="switchMainTab('sync')">⇄ File &amp; Cloud Sync</div>
+      <div class="tab" id="mainTabOs" onclick="switchMainTab('os')">💿 System &amp; Disk Backup</div>
       <div class="tab" id="mainTabSnaps" onclick="switchMainTab('snaps')">🗄️ Deduplicated Snapshots</div>
       <div class="tab" id="mainTabTools" onclick="switchMainTab('tools')">🛠️ Pro Tools, Mount &amp; Analytics</div>
-      <div class="tab" id="mainTabOs" onclick="switchMainTab('os')">🖥️ Live OS Image (UrBackup)</div>
     </div>
 
     <div id="syncWorkspace">
@@ -835,11 +880,136 @@
       </div>
     </div><!-- /toolsWorkspace -->
 
-    <!-- LIVE OS IMAGE BACKUP WORKSPACE (URBACKUP API INTEGRATION) -->
+    <!-- SYSTEM, DISK & PARTITION BACKUP WORKSPACE (HASLEO / RESCUEZILLA STYLE + URBACKUP) -->
     <div id="osWorkspace" style="display:none;">
+      <div class="tabs" style="margin-bottom:14px;">
+        <div class="tab active" id="osSubLocal" onclick="switchOsSubTab('local')">💿 This Computer — System, Disk &amp; Partition Backup</div>
+        <div class="tab" id="osSubUrBackup" onclick="switchOsSubTab('urbackup')">🌐 Multi-PC Network Server (UrBackup)</div>
+      </div>
+
+      <!-- LOCAL SYSTEM / DISK / PARTITION WIZARD -->
+      <div id="osLocalPane">
+        <div class="card">
+          <div class="card-title">
+            <span>💿 System, Disk &amp; Partition Backup <span class="tag tag-ok">Hasleo / Rescuezilla Style</span></span>
+            <div class="row">
+              <span id="sysPrivBadge" class="tag tag-run">SCANNING DISKS...</span>
+              <button class="btn btn-sm" onclick="loadSystemDisks()">↻ Rescan Drives</button>
+            </div>
+          </div>
+          <p style="margin:0 0 14px; font-size:13px; color:var(--muted);">
+            Easily back up your <b>OS Root Drive + EFI Boot Partition + GPT/MBR Partition Table</b> (or an entire disk / custom partitions) to another drive, USB, or NAS — and optionally upload the finished image to Cloud with 1 click.
+          </p>
+
+          <!-- STEP 1: BACKUP TYPE -->
+          <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; margin-bottom:8px;">Step ① — Choose Backup Type</div>
+          <div class="sys-mode-grid">
+            <div class="sys-mode-card active" id="sysModeSystem" onclick="selectSysMode('system')">
+              <div class="sys-mode-title">🖥️ System Backup <span class="tag tag-ok">Recommended</span></div>
+              <div class="sys-mode-desc">Auto-selects <b>EFI Boot + Root OS (<code>/</code> or <code>C:\</code>) + GPT/MBR Table</b> so your server/PC stays bootable after restore.</div>
+            </div>
+            <div class="sys-mode-card" id="sysModeDisk" onclick="selectSysMode('disk')">
+              <div class="sys-mode-title">💽 Full Disk Backup</div>
+              <div class="sys-mode-desc">Backs up <b>every partition</b> on the selected physical drive + partition table (Rescuezilla whole-disk style).</div>
+            </div>
+            <div class="sys-mode-card" id="sysModePartition" onclick="selectSysMode('partition')">
+              <div class="sys-mode-title">🧩 Partition Backup</div>
+              <div class="sys-mode-desc">Pick exact partitions manually using checkboxes (e.g. EFI + Root + specific data partition).</div>
+            </div>
+          </div>
+
+          <!-- STEP 2: VISUAL DISK & PARTITION SELECTOR -->
+          <div class="row" style="justify-content:space-between; margin:14px 0 8px; flex-wrap:wrap;">
+            <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase;">Step ② — Select Source Drive &amp; Partitions</div>
+            <div id="sysSelectionSummary" style="font-size:12.5px; color:#93c5fd; font-weight:600;"></div>
+          </div>
+          <div id="sysDisksContainer">
+            <div style="padding:16px; text-align:center; color:var(--muted);">Detecting physical drives and partitions...</div>
+          </div>
+
+          <!-- STEP 3: DESTINATION & START -->
+          <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; margin:16px 0 8px;">Step ③ — Choose Destination Drive &amp; Start Backup</div>
+          <div id="sysDestChips" class="dest-chips"></div>
+
+          <div class="extra-opts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+            <div>
+              <label>Destination Folder (Different Drive / USB / NAS)</label>
+              <div class="row">
+                <input id="sysDestDir" placeholder="/mnt/480/CSI-System-Backups" />
+                <button class="btn btn-icon" title="Browse Destination Folder" onclick="openBrowserForInput('sysDestDir', 'local')">📁</button>
+              </div>
+            </div>
+            <div>
+              <label>Backup Name (Optional)</label>
+              <input id="sysBackupName" placeholder="Auto: hostname_system_YYYY-MM-DD" />
+            </div>
+            <div>
+              <label>Imaging Engine</label>
+              <select id="sysEngine">
+                <option value="smart" selected>⚡ Smart Live Snapshot (Btrfs/EFI Safe — Fast &amp; Small)</option>
+                <option value="raw">💿 Raw Block Image (dd Sector-by-Sector — Rescuezilla Style)</option>
+              </select>
+            </div>
+            <div>
+              <label>Compression</label>
+              <select id="sysCompression">
+                <option value="zstd" selected>ZSTD (Fastest &amp; Best Ratio)</option>
+                <option value="gzip">GZIP (Universal .gz)</option>
+                <option value="none">None (Uncompressed Raw)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:12px; justify-content:space-between; flex-wrap:wrap;">
+            <div class="row" style="gap:16px; flex-wrap:wrap;">
+              <label class="chk-row"><input type="checkbox" id="sysVerifySha" checked /> ✓ Generate SHA-256 Checksums</label>
+              <label class="chk-row"><input type="checkbox" id="sysIncludeSwap" onchange="renderSystemDisks()" /> Include Swap Partition</label>
+            </div>
+            <button id="sysStartBtn" class="btn btn-green" style="font-size:14px; padding:10px 20px;" onclick="startSystemBackup()">🚀 Start System / Disk Backup</button>
+          </div>
+        </div>
+
+        <!-- LIVE SYSTEM BACKUP PROGRESS -->
+        <div id="sysProgressCard" class="card" style="display:none;">
+          <div class="card-title">
+            <span id="sysProgTitle">⚡ System Backup Progress</span>
+            <div class="row">
+              <span id="sysProgBadge" class="tag tag-run">RUNNING</span>
+              <button id="sysCancelBtn" class="btn btn-sm btn-danger" onclick="cancelActiveSystemBackup()">⏹ Cancel</button>
+            </div>
+          </div>
+          <div id="sysProgStep" style="font-size:13px; font-weight:600; margin-bottom:8px;"></div>
+          <div style="width:100%; height:14px; background:var(--bg); border:1px solid var(--border); border-radius:999px; overflow:hidden; margin-bottom:8px;">
+            <div id="sysProgBar" style="height:100%; width:0%; background:linear-gradient(90deg,#2563eb,#10b981); transition:width .3s ease;"></div>
+          </div>
+          <div id="sysProgStats" style="font-size:12.5px; color:var(--muted); display:flex; gap:18px; flex-wrap:wrap;"></div>
+          <div id="sysProgLogs" class="sys-log-box"></div>
+        </div>
+
+        <!-- SAVED SYSTEM BACKUPS -->
+        <div class="card">
+          <div class="card-title">
+            <span>📦 Saved System &amp; Disk Backups</span>
+            <button class="btn btn-sm" onclick="loadSavedSystemBackups()">↻ Refresh List</button>
+          </div>
+          <div style="overflow:auto;">
+            <table>
+              <thead>
+                <tr><th>Backup Name</th><th>Source Disk &amp; Partitions</th><th>Engine / Size</th><th>Created</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="sysBackupsBody">
+                <tr><td colspan="5" style="color:var(--muted);">No saved system backups found yet. Create your first OS + EFI backup above!</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div><!-- /osLocalPane -->
+
+      <!-- OPTIONAL MULTI-PC URBACKUP SERVER PANE -->
+      <div id="osUrBackupPane" style="display:none;">
       <div class="card">
         <div class="card-title">
-          <span>🖥️ Live OS Image &amp; PC Backup Server (UrBackup Integration)</span>
+          <span>🌐 Multi-PC Network Backup Server (UrBackup Integration)</span>
           <div class="row">
             <span id="ubStatusBadge" class="tag tag-warn">CHECKING...</span>
             <button class="btn btn-sm btn-green" onclick="syncUrBackupToCloud()">☁️ Sync OS Images → Cloud</button>
@@ -847,7 +1017,7 @@
           </div>
         </div>
         <p style="margin:0 0 12px; font-size:13px; color:var(--muted);">
-          Connects via HTTP API to your local or remote <b>UrBackup Server</b> (separate AGPLv3 service) for live Windows/Linux OS disk image backups, then lets you sync those OS images to OneDrive, Google Drive, S3, or NAS with 1 click.
+          Connects via HTTP API to your local or remote <b>UrBackup Server</b> (separate AGPLv3 service) for live Windows/Linux OS disk image backups across multiple LAN PCs, then lets you sync those OS images to OneDrive, Google Drive, S3, or NAS with 1 click.
         </p>
         <div class="extra-opts grid-ub">
           <div><label>UrBackup Server URL</label><input id="ubUrl" value="http://127.0.0.1:55414" /></div>
@@ -896,7 +1066,23 @@
           </table>
         </div>
       </div>
+      </div><!-- /osUrBackupPane -->
     </div><!-- /osWorkspace -->
+
+    <!-- RESTORE GUIDE MODAL -->
+    <div id="restoreGuideModal" class="modal-bg">
+      <div class="modal" style="max-width:760px;">
+        <div class="card-title">
+          <span id="restoreGuideTitle">📖 Bare-Metal Restore Guide</span>
+          <button class="btn btn-sm" onclick="closeModal('restoreGuideModal')">✕</button>
+        </div>
+        <pre id="restoreGuideBody" class="sys-log-box" style="max-height:62vh;"></pre>
+        <div class="row" style="margin-top:12px; justify-content:flex-end;">
+          <button class="btn btn-primary btn-sm" onclick="copyRestoreGuide()">📋 Copy Restore Commands</button>
+          <button class="btn btn-sm" onclick="closeModal('restoreGuideModal')">Close</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- FOLDER & FILE BROWSER MODAL -->
@@ -2529,7 +2715,11 @@ function switchMainTab(tab) {
   document.getElementById('toolsWorkspace').style.display = tab === 'tools' ? 'block' : 'none';
   document.getElementById('osWorkspace').style.display = tab === 'os' ? 'block' : 'none';
   try { localStorage.setItem('csi_active_tab', tab); } catch (_) {}
-  if (tab === 'os') loadUrBackupConfigAndStatus();
+  if (tab === 'os') {
+    loadSystemDisks();
+    loadSavedSystemBackups();
+    pollSystemBackupJobs();
+  }
   if (tab === 'tools') loadAnalyticsAndMounts();
   if (tab === 'snaps') {
     if (!document.getElementById('snapSrcPath').value) document.getElementById('snapSrcPath').value = state.defaultLocalPath || '';
@@ -2858,6 +3048,371 @@ function syncUrBackupToCloud() {
   document.getElementById('profileNameInput').value = 'UrBackup OS Images → Cloud';
   selectMode('copy');
   toast('Loaded UrBackup OS Images folder as Source! Pick OneDrive / Google Drive on the Right and click Start Backup.');
+}
+
+// ---------- Native System, Disk & Partition Backup (Hasleo / Rescuezilla Style) ----------
+const sysState = {
+  mode: 'system',
+  disks: [],
+  destinations: [],
+  selectedDisk: '',
+  selectedParts: new Set(),
+  activeJobId: null,
+  pollTimer: null,
+  savedBackups: [],
+};
+
+function switchOsSubTab(sub) {
+  document.getElementById('osSubLocal').classList.toggle('active', sub === 'local');
+  document.getElementById('osSubUrBackup').classList.toggle('active', sub === 'urbackup');
+  document.getElementById('osLocalPane').style.display = sub === 'local' ? 'block' : 'none';
+  document.getElementById('osUrBackupPane').style.display = sub === 'urbackup' ? 'block' : 'none';
+  if (sub === 'urbackup') loadUrBackupConfigAndStatus();
+  if (sub === 'local') { loadSystemDisks(); loadSavedSystemBackups(); }
+}
+
+function selectSysMode(mode) {
+  sysState.mode = mode;
+  ['system', 'disk', 'partition'].forEach(m => {
+    const el = document.getElementById('sysMode' + m.charAt(0).toUpperCase() + m.slice(1));
+    if (el) el.classList.toggle('active', m === mode);
+  });
+  applyDefaultSelectionForMode();
+  renderSystemDisks();
+}
+
+function applyDefaultSelectionForMode() {
+  const osDisk = sysState.disks.find(d => d.is_os_disk) || sysState.disks[0];
+  if (!osDisk) return;
+  if (sysState.mode === 'system' || !sysState.selectedDisk) {
+    sysState.selectedDisk = osDisk.path;
+  }
+  const disk = sysState.disks.find(d => d.path === sysState.selectedDisk) || osDisk;
+  const includeSwap = document.getElementById('sysIncludeSwap')?.checked || false;
+  sysState.selectedParts = new Set();
+  for (const p of (disk.partitions || [])) {
+    if (sysState.mode === 'system') {
+      if (p.recommended_system) sysState.selectedParts.add(p.path);
+    } else if (sysState.mode === 'disk') {
+      if (includeSwap || p.role !== 'swap') sysState.selectedParts.add(p.path);
+    } else {
+      if (p.recommended_system) sysState.selectedParts.add(p.path);
+    }
+  }
+}
+
+function selectSourceDisk(diskPath) {
+  sysState.selectedDisk = diskPath;
+  const disk = sysState.disks.find(d => d.path === diskPath);
+  const includeSwap = document.getElementById('sysIncludeSwap')?.checked || false;
+  sysState.selectedParts = new Set();
+  if (disk) {
+    for (const p of (disk.partitions || [])) {
+      if (sysState.mode === 'system') {
+        if (p.recommended_system) sysState.selectedParts.add(p.path);
+      } else if (sysState.mode === 'disk') {
+        if (includeSwap || p.role !== 'swap') sysState.selectedParts.add(p.path);
+      } else {
+        if (p.role !== 'swap') sysState.selectedParts.add(p.path);
+      }
+    }
+  }
+  renderSystemDisks();
+}
+
+function toggleSysPartition(diskPath, partPath, checked) {
+  if (sysState.selectedDisk !== diskPath) {
+    sysState.selectedDisk = diskPath;
+    sysState.selectedParts = new Set();
+  }
+  if (sysState.mode !== 'partition') {
+    sysState.mode = 'partition';
+    ['system', 'disk', 'partition'].forEach(m => {
+      const el = document.getElementById('sysMode' + m.charAt(0).toUpperCase() + m.slice(1));
+      if (el) el.classList.toggle('active', m === 'partition');
+    });
+  }
+  if (checked) sysState.selectedParts.add(partPath);
+  else sysState.selectedParts.delete(partPath);
+  renderSystemDisks();
+}
+
+function roleBadgeHtml(role) {
+  const map = {
+    efi: ['EFI BOOT', 'tag-warn'],
+    os_root: ['OS ROOT', 'tag-run'],
+    boot: ['BOOT', 'tag-purple'],
+    home: ['HOME', 'tag-ok'],
+    swap: ['SWAP', ''],
+    data: ['DATA', 'tag-ok'],
+  };
+  const [label, cls] = map[role] || ['PART', ''];
+  return `<span class="tag ${cls}" style="${cls ? '' : 'background:rgba(148,163,184,.18);color:var(--muted);'}">${label}</span>`;
+}
+
+function renderSystemDisks() {
+  const box = document.getElementById('sysDisksContainer');
+  const sum = document.getElementById('sysSelectionSummary');
+  if (!sysState.disks.length) {
+    box.innerHTML = `<div style="padding:14px; color:var(--muted);">No physical disks detected on this platform.</div>`;
+    sum.textContent = '';
+    return;
+  }
+
+  const includeSwap = document.getElementById('sysIncludeSwap')?.checked || false;
+  const activeDisk = sysState.disks.find(d => d.path === sysState.selectedDisk);
+  if (activeDisk && sysState.mode === 'disk') {
+    sysState.selectedParts = new Set((activeDisk.partitions || []).filter(p => includeSwap || p.role !== 'swap').map(p => p.path));
+  }
+
+  box.innerHTML = sysState.disks.map((d, idx) => {
+    const isSel = d.path === sysState.selectedDisk;
+    const totalSz = Math.max(1, Number(d.size_bytes || 0));
+    const segs = (d.partitions || []).map(p => {
+      const pct = Math.max(5, Math.round((Number(p.size_bytes || 0) / totalSz) * 100));
+      const label = p.role === 'efi' ? 'EFI' : (p.role === 'os_root' ? 'OS /' : (p.mountpoints?.[0] || p.name));
+      return `<div class="disk-seg seg-${esc(p.role || 'data')}" style="flex:${pct} 1 auto;" title="${esc(p.path)} (${esc(p.fstype || 'raw')}) — ${fmtBytes(p.size_bytes)}">${esc(label)}</div>`;
+    }).join('');
+
+    const rows = (d.partitions || []).map(p => {
+      const checked = isSel && sysState.selectedParts.has(p.path);
+      const mounts = (p.mountpoints || []).join(', ') || '—';
+      const usedTxt = p.fsused_bytes ? `${fmtBytes(p.fsused_bytes)} (${esc(p.fsuse_pct || '')})` : '—';
+      const disabledSwap = (p.role === 'swap' && !includeSwap);
+      return `
+        <tr style="${checked ? 'background:rgba(37,99,235,.08);' : ''}">
+          <td style="width:36px;">
+            <input type="checkbox" ${checked ? 'checked' : ''} ${disabledSwap ? 'disabled title="Enable Include Swap below to select"' : ''}
+              onchange="toggleSysPartition('${esc(d.path)}', '${esc(p.path)}', this.checked)" />
+          </td>
+          <td><b>${esc(p.path)}</b></td>
+          <td>${roleBadgeHtml(p.role)}</td>
+          <td><code>${esc(p.fstype || 'raw')}</code></td>
+          <td>${fmtBytes(p.size_bytes)}</td>
+          <td style="color:var(--muted);">${usedTxt}</td>
+          <td><code>${esc(mounts)}</code></td>
+        </tr>`;
+    }).join('');
+
+    return `
+      <div class="disk-card ${isSel ? 'selected-disk' : ''}">
+        <div class="disk-head">
+          <div class="row" style="gap:10px; flex-wrap:wrap;">
+            <input type="radio" name="sysSourceDisk" ${isSel ? 'checked' : ''} onchange="selectSourceDisk('${esc(d.path)}')" />
+            <b style="font-size:14px;">Disk ${idx}: ${esc(d.path)}</b>
+            <span style="color:var(--muted); font-size:13px;">${esc(d.model)}</span>
+            <span class="tag tag-purple">${fmtBytes(d.size_bytes)}</span>
+            <span class="tag">${esc(d.pttype || 'RAW')}</span>
+            ${d.transport ? `<span class="tag">${esc(d.transport)}</span>` : ''}
+            ${d.is_os_disk ? `<span class="tag tag-run">★ OS DRIVE</span>` : ''}
+          </div>
+          ${!isSel ? `<button class="btn btn-sm" onclick="selectSourceDisk('${esc(d.path)}')">Select This Drive</button>` : `<span class="tag tag-ok">✓ Selected Source</span>`}
+        </div>
+        <div class="disk-bar">${segs}</div>
+        <div style="overflow:auto;">
+          <table>
+            <thead>
+              <tr><th></th><th>Partition</th><th>Role</th><th>Filesystem</th><th>Size</th><th>Used</th><th>Mountpoint</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }).join('');
+
+  const chosenList = Array.from(sysState.selectedParts);
+  sum.textContent = chosenList.length
+    ? `Selected: ${sysState.selectedDisk} → ${chosenList.join(' + ')} (+ Partition Table)`
+    : 'Select at least 1 partition to back up';
+}
+
+function pickSysDest(path) {
+  document.getElementById('sysDestDir').value = path;
+  document.querySelectorAll('.dest-chip').forEach(el => {
+    el.classList.toggle('active', el.dataset.path === path);
+  });
+}
+
+function renderSysDestinations() {
+  const wrap = document.getElementById('sysDestChips');
+  const inp = document.getElementById('sysDestDir');
+  if (!sysState.destinations.length) {
+    wrap.innerHTML = `<span style="font-size:12px; color:var(--muted);">No secondary mounted drive auto-detected — click 📁 Browse to pick an external USB or mounted NAS folder.</span>`;
+    return;
+  }
+  if (!inp.value) inp.value = sysState.destinations[0].suggested_dir;
+  const cur = inp.value;
+  wrap.innerHTML = sysState.destinations.map(d => `
+    <div class="dest-chip ${cur === d.suggested_dir ? 'active' : ''}" data-path="${esc(d.suggested_dir)}" onclick="pickSysDest('${esc(d.suggested_dir)}')">
+      <b>💾 ${esc(d.mountpoint)}</b>
+      <span style="color:#6ee7b7; font-weight:600;">${fmtBytes(d.free_bytes)} free</span>
+      <span style="font-size:11px; color:var(--muted);">${esc(d.device)} • ${esc(d.disk_model || d.fstype)}</span>
+    </div>`).join('');
+}
+
+async function loadSystemDisks() {
+  try {
+    const r = await api('/api/system-backup/disks');
+    sysState.disks = r.disks || [];
+    sysState.destinations = r.destinations || [];
+    const badge = document.getElementById('sysPrivBadge');
+    if (r.is_privileged) {
+      badge.className = 'tag tag-ok';
+      badge.textContent = `✓ READY (${(r.platform || 'linux').toUpperCase()} ROOT/ADMIN)`;
+    } else {
+      badge.className = 'tag tag-warn';
+      badge.textContent = '⚠ RUN AS ROOT/ADMIN FOR DISK IMAGING';
+    }
+    applyDefaultSelectionForMode();
+    renderSystemDisks();
+    renderSysDestinations();
+  } catch (e) {
+    toast(`Disk scan error: ${e.message}`);
+  }
+}
+
+async function startSystemBackup() {
+  const dest_dir = document.getElementById('sysDestDir').value.trim();
+  const partitions = Array.from(sysState.selectedParts);
+  if (!sysState.selectedDisk || !partitions.length) {
+    return toast('Please select a source drive and at least one partition (e.g. EFI + OS Root).');
+  }
+  if (!dest_dir) {
+    return toast('Please choose a destination drive/folder first.');
+  }
+  const btn = document.getElementById('sysStartBtn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/system-backup/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: sysState.mode,
+        disk_path: sysState.selectedDisk,
+        partitions,
+        dest_dir,
+        backup_name: document.getElementById('sysBackupName').value.trim(),
+        engine: document.getElementById('sysEngine').value,
+        compression: document.getElementById('sysCompression').value,
+        include_swap: document.getElementById('sysIncludeSwap').checked,
+        verify_checksum: document.getElementById('sysVerifySha').checked,
+      }),
+    });
+    sysState.activeJobId = r.job.id;
+    renderSysJobProgress(r.job);
+    toast(`Started ${sysState.mode.toUpperCase()} backup: ${r.job.backup_name}`);
+    startSysJobPolling();
+  } catch (e) {
+    toast(`Cannot start backup: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderSysJobProgress(job) {
+  const card = document.getElementById('sysProgressCard');
+  if (!job) { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  document.getElementById('sysProgTitle').textContent = `⚡ ${job.backup_name} (${job.disk_path})`;
+  const badge = document.getElementById('sysProgBadge');
+  badge.textContent = (job.status || '').toUpperCase();
+  badge.className = 'tag ' + (job.status === 'completed' ? 'tag-ok' : (job.status === 'failed' || job.status === 'cancelled' ? 'tag-err' : 'tag-run'));
+  document.getElementById('sysCancelBtn').style.display = job.status === 'running' ? 'inline-flex' : 'none';
+  document.getElementById('sysProgStep').textContent = job.current_step || '';
+  const pct = job.status === 'completed' ? 100 : Math.max(2, Number(job.overall_pct || 0));
+  document.getElementById('sysProgBar').style.width = `${pct}%`;
+  document.getElementById('sysProgStats').innerHTML = `
+    <span><b>Overall:</b> ${pct}%</span>
+    <span><b>Current Part:</b> ${Number(job.step_pct || 0)}%</span>
+    <span><b>Speed:</b> ${Number(job.speed_mbps || 0)} MB/s</span>
+    <span><b>Written:</b> ${fmtBytes(job.current_bytes_out || job.total_size_bytes || 0)}</span>
+    <span><b>Target:</b> <code>${esc(job.backup_dir || '')}</code></span>`;
+  const logBox = document.getElementById('sysProgLogs');
+  logBox.textContent = (job.logs || []).join('\n');
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+function startSysJobPolling() {
+  if (sysState.pollTimer) clearInterval(sysState.pollTimer);
+  sysState.pollTimer = setInterval(pollSystemBackupJobs, 1500);
+}
+
+async function pollSystemBackupJobs() {
+  try {
+    const r = await api('/api/system-backup/jobs');
+    if (r.last_dest && !document.getElementById('sysDestDir').value) {
+      document.getElementById('sysDestDir').value = r.last_dest;
+    }
+    const jobs = r.jobs || [];
+    const active = jobs.find(j => j.status === 'running') || (sysState.activeJobId ? jobs.find(j => j.id === sysState.activeJobId) : jobs[0]);
+    if (active) {
+      sysState.activeJobId = active.id;
+      renderSysJobProgress(active);
+      if (active.status === 'running') {
+        if (!sysState.pollTimer) startSysJobPolling();
+      } else {
+        if (sysState.pollTimer) { clearInterval(sysState.pollTimer); sysState.pollTimer = null; }
+        loadSavedSystemBackups();
+      }
+    }
+  } catch (_) {}
+}
+
+async function cancelActiveSystemBackup() {
+  if (!sysState.activeJobId) return;
+  try {
+    await api(`/api/system-backup/jobs/${encodeURIComponent(sysState.activeJobId)}/cancel`, { method: 'POST' });
+    toast('Cancelling system backup & cleaning temporary snapshots...');
+  } catch (e) { toast(`Cancel error: ${e.message}`); }
+}
+
+async function loadSavedSystemBackups() {
+  try {
+    const dest = document.getElementById('sysDestDir')?.value?.trim() || '';
+    const r = await api(`/api/system-backup/backups?dest_dir=${encodeURIComponent(dest)}`);
+    sysState.savedBackups = r.backups || [];
+    const tb = document.getElementById('sysBackupsBody');
+    if (!sysState.savedBackups.length) {
+      tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No saved system backups found yet. Create your first OS + EFI backup above!</td></tr>`;
+      return;
+    }
+    tb.innerHTML = sysState.savedBackups.map((b, i) => `
+      <tr>
+        <td><b>${esc(b.backup_name)}</b><br/><code style="font-size:11px;color:var(--muted);">${esc(b.backup_dir)}</code></td>
+        <td><b>${esc(b.disk_path)}</b> (${esc(b.disk_model || '')})<br/><span style="font-size:11.5px;color:var(--muted);">${esc((b.partitions || []).join(', '))}</span></td>
+        <td><span class="tag tag-purple">${esc((b.engine || 'smart').toUpperCase())} / ${esc((b.compression || 'zstd').toUpperCase())}</span><br/><b>${fmtBytes(b.total_size_bytes || 0)}</b></td>
+        <td style="font-size:12px;">${esc((b.created_at || '').replace('T', ' ').replace('Z', ''))}</td>
+        <td>
+          <div class="row" style="gap:6px; flex-wrap:wrap;">
+            <button class="btn btn-sm btn-green" onclick="uploadSysBackupToCloud(${i})">☁️ Upload to Cloud</button>
+            <button class="btn btn-sm" onclick="openRestoreGuide(${i})">📖 Restore Guide</button>
+          </div>
+        </td>
+      </tr>`).join('');
+  } catch (_) {}
+}
+
+function uploadSysBackupToCloud(idx) {
+  const b = sysState.savedBackups[idx];
+  if (!b) return;
+  switchMainTab('sync');
+  document.getElementById('srcRemote').value = 'local';
+  document.getElementById('srcPath').value = b.backup_dir;
+  document.getElementById('profileNameInput').value = `System Backup (${b.backup_name}) → Cloud`;
+  selectMode('copy');
+  toast(`Loaded "${b.backup_name}" as Source! Pick OneDrive / Google Drive / S3 on the Right and click Start Backup.`);
+}
+
+function openRestoreGuide(idx) {
+  const b = sysState.savedBackups[idx];
+  if (!b) return;
+  document.getElementById('restoreGuideTitle').textContent = `📖 Bare-Metal Restore Guide — ${b.backup_name}`;
+  document.getElementById('restoreGuideBody').textContent = b.restore_guide || `See RESTORE-README.txt inside ${b.backup_dir}`;
+  openModal('restoreGuideModal');
+}
+
+function copyRestoreGuide() {
+  const txt = document.getElementById('restoreGuideBody').textContent || '';
+  navigator.clipboard?.writeText(txt).then(() => toast('Copied restore commands to clipboard!')).catch(() => toast('Select and copy text from the box.'));
 }
 
 async function loadBootstrap() {

@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
-APP_VERSION = "1.11.0"
+APP_VERSION = "1.12.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -2751,6 +2751,954 @@ async def urbackup_trigger_backup(req: UrBackupTriggerRequest) -> dict[str, Any]
         return {"status": "ok", "result": data}
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ---------- Native System, Disk & Partition Backup Engine (Hasleo / Rescuezilla Style) ----------
+
+_SYS_BACKUP_JOBS: dict[str, dict[str, Any]] = {}
+_SYS_BACKUP_PROCS: dict[str, list[asyncio.subprocess.Process]] = {}
+
+EFI_GPT_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+
+
+class SystemBackupStartRequest(BaseModel):
+    mode: str = Field("system", pattern="^(system|disk|partition)$")
+    disk_path: str = Field(..., min_length=1, max_length=128)
+    partitions: list[str] = Field(default_factory=list)
+    dest_dir: str = Field(..., min_length=1, max_length=512)
+    backup_name: str = ""
+    engine: str = Field("smart", pattern="^(smart|raw)$")
+    compression: str = Field("zstd", pattern="^(zstd|gzip|none)$")
+    include_swap: bool = False
+    verify_checksum: bool = True
+
+
+def _detect_imaging_tools() -> dict[str, bool]:
+    tools = [
+        "lsblk",
+        "sfdisk",
+        "sgdisk",
+        "btrfs",
+        "dd",
+        "tar",
+        "zstd",
+        "pigz",
+        "gzip",
+        "partclone.ext4",
+        "partclone.btrfs",
+        "partclone.vfat",
+        "partclone.ntfs",
+        "wbadmin",
+    ]
+    return {t: bool(shutil.which(t)) for t in tools}
+
+
+def _classify_linux_partition(part: dict[str, Any], disk_is_os: bool) -> tuple[str, bool]:
+    mounts = part.get("mountpoints") or []
+    fstype = (part.get("fstype") or "").lower()
+    parttype = (part.get("parttype") or "").lower()
+    partlabel = (part.get("partlabel") or "").lower()
+    size = int(part.get("size_bytes") or 0)
+
+    if any(m in ("/boot/efi", "/efi", "/boot/EFI") for m in mounts) or parttype == EFI_GPT_GUID or "efi" in partlabel:
+        return ("efi", True)
+    if "/" in mounts:
+        return ("os_root", True)
+    if "/boot" in mounts:
+        return ("boot", True)
+    if fstype == "swap" or "[SWAP]" in mounts:
+        return ("swap", False)
+    if disk_is_os and fstype in ("vfat", "fat32", "fat16") and 0 < size <= 2 * 1024**3:
+        return ("efi", True)
+    if "/home" in mounts:
+        return ("home", False)
+    return ("data", False)
+
+
+def _discover_linux_disks() -> dict[str, Any]:
+    cols = "NAME,KNAME,PATH,TYPE,SIZE,FSSIZE,FSUSED,FSUSE%,FSTYPE,MOUNTPOINTS,LABEL,PARTLABEL,PARTTYPE,MODEL,TRAN,PTTYPE,UUID"
+    cmd = ["lsblk", "-J", "-b", "-o", cols]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    if proc.returncode != 0:
+        cols_fb = cols.replace("MOUNTPOINTS", "MOUNTPOINT")
+        proc = subprocess.run(["lsblk", "-J", "-b", "-o", cols_fb], capture_output=True, text=True, timeout=10)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "lsblk failed")
+
+    raw = json.loads(proc.stdout or "{}")
+    disks: list[dict[str, Any]] = []
+    destinations: list[dict[str, Any]] = []
+    os_disk_paths: set[str] = set()
+
+    def _norm_mounts(item: dict[str, Any]) -> list[str]:
+        mps = item.get("mountpoints")
+        if isinstance(mps, list):
+            return [str(m) for m in mps if m]
+        mp = item.get("mountpoint")
+        return [str(mp)] if mp else []
+
+    def _to_int(val: Any) -> int:
+        try:
+            return int(val) if val is not None else 0
+        except (TypeError, ValueError):
+            return 0
+
+    for dev in raw.get("blockdevices", []):
+        if dev.get("type") != "disk":
+            continue
+        name = str(dev.get("name") or "")
+        if name.startswith(("loop", "zram", "ram", "sr", "fd")):
+            continue
+
+        disk_path = str(dev.get("path") or f"/dev/{name}")
+        children = [c for c in (dev.get("children") or []) if c.get("type") in ("part", "lvm", "crypt")]
+
+        # Determine if this disk hosts the running OS
+        all_mounts = _norm_mounts(dev)
+        for ch in children:
+            all_mounts.extend(_norm_mounts(ch))
+        is_os_disk = any(m in ("/", "/boot/efi", "/efi", "/boot") for m in all_mounts)
+        if is_os_disk:
+            os_disk_paths.add(disk_path)
+
+        parts: list[dict[str, Any]] = []
+        if children:
+            for ch in children:
+                p_mounts = _norm_mounts(ch)
+                p_size = _to_int(ch.get("size"))
+                p_used = _to_int(ch.get("fsused"))
+                p_pct = str(ch.get("fsuse%") or "").strip()
+                p_info = {
+                    "name": str(ch.get("name") or ""),
+                    "path": str(ch.get("path") or f"/dev/{ch.get('name')}"),
+                    "size_bytes": p_size,
+                    "fsused_bytes": p_used,
+                    "fsuse_pct": p_pct,
+                    "fstype": str(ch.get("fstype") or ""),
+                    "mountpoints": p_mounts,
+                    "label": str(ch.get("label") or ""),
+                    "partlabel": str(ch.get("partlabel") or ""),
+                    "parttype": str(ch.get("parttype") or ""),
+                    "uuid": str(ch.get("uuid") or ""),
+                }
+                role, rec = _classify_linux_partition(p_info, is_os_disk)
+                p_info["role"] = role
+                p_info["recommended_system"] = rec
+                parts.append(p_info)
+        else:
+            # Whole-disk filesystem (no partition table, e.g. /dev/sda formatted as btrfs)
+            d_mounts = _norm_mounts(dev)
+            d_size = _to_int(dev.get("size"))
+            d_used = _to_int(dev.get("fsused"))
+            p_info = {
+                "name": name,
+                "path": disk_path,
+                "size_bytes": d_size,
+                "fsused_bytes": d_used,
+                "fsuse_pct": str(dev.get("fsuse%") or "").strip(),
+                "fstype": str(dev.get("fstype") or ""),
+                "mountpoints": d_mounts,
+                "label": str(dev.get("label") or ""),
+                "partlabel": "Whole Disk",
+                "parttype": "",
+                "uuid": str(dev.get("uuid") or ""),
+            }
+            role, rec = _classify_linux_partition(p_info, is_os_disk)
+            p_info["role"] = role
+            p_info["recommended_system"] = rec
+            parts.append(p_info)
+
+        disks.append({
+            "name": name,
+            "path": disk_path,
+            "model": str(dev.get("model") or "Disk").strip() or "Disk",
+            "transport": str(dev.get("tran") or "").upper(),
+            "pttype": str(dev.get("pttype") or "none").upper(),
+            "size_bytes": _to_int(dev.get("size")),
+            "is_os_disk": is_os_disk,
+            "partitions": parts,
+        })
+
+        # Collect candidate backup destinations (mounted non-OS data partitions/disks)
+        for p in parts:
+            for mp in p["mountpoints"]:
+                if not mp or mp in ("/", "/boot", "/boot/efi", "/efi", "/home", "[SWAP]"):
+                    continue
+                if is_os_disk:
+                    continue
+                try:
+                    du = shutil.disk_usage(mp)
+                    if du.free >= 512 * 1024**2:
+                        destinations.append({
+                            "mountpoint": mp,
+                            "suggested_dir": str(Path(mp) / "CSI-System-Backups"),
+                            "device": p["path"],
+                            "disk_model": str(dev.get("model") or "").strip(),
+                            "fstype": p["fstype"],
+                            "total_bytes": du.total,
+                            "free_bytes": du.free,
+                        })
+                except OSError:
+                    pass
+
+    # Sort OS disk first so it's immediately visible at the top
+    disks.sort(key=lambda d: (0 if d["is_os_disk"] else 1, d["name"]))
+    destinations.sort(key=lambda d: -d["free_bytes"])
+    return {
+        "platform": "linux",
+        "hostname": socket.gethostname(),
+        "is_privileged": (os.geteuid() == 0) if hasattr(os, "geteuid") else False,
+        "tools": _detect_imaging_tools(),
+        "disks": disks,
+        "destinations": destinations,
+    }
+
+
+def _discover_windows_disks() -> dict[str, Any]:
+    ps = r"""
+$disks = Get-Disk | Sort-Object Number | ForEach-Object {
+  $d = $_
+  $parts = Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Sort-Object PartitionNumber | ForEach-Object {
+    $p = $_
+    $vol = $null
+    if ($p.DriveLetter) {
+      $vol = Get-Volume -DriveLetter $p.DriveLetter -ErrorAction SilentlyContinue
+    }
+    $letter = if ($p.DriveLetter) { "$($p.DriveLetter):\" } else { "" }
+    $role = "data"
+    $rec = $false
+    if ($p.Type -match "System|EFI" -or $p.GptType -eq "{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}") { $role = "efi"; $rec = $true }
+    elseif ($letter -eq "C:\") { $role = "os_root"; $rec = $true }
+    elseif ($p.Type -match "Recovery") { $role = "boot"; $rec = $true }
+    [PSCustomObject]@{
+      name = "Disk$($d.Number)Part$($p.PartitionNumber)"
+      path = if ($letter) { $letter } else { "\\.\Harddisk$($d.Number)Partition$($p.PartitionNumber)" }
+      size_bytes = [int64]$p.Size
+      fsused_bytes = if ($vol) { [int64]($vol.Size - $vol.SizeRemaining) } else { 0 }
+      fsuse_pct = if ($vol -and $vol.Size -gt 0) { "$([int]((($vol.Size - $vol.SizeRemaining) / $vol.Size) * 100))%" } else { "" }
+      fstype = if ($vol) { "$($vol.FileSystem)" } else { "$($p.Type)" }
+      mountpoints = if ($letter) { @($letter) } else { @() }
+      label = if ($vol) { "$($vol.FileSystemLabel)" } else { "$($p.Type)" }
+      partlabel = "$($p.Type)"
+      parttype = "$($p.GptType)"
+      uuid = "$($p.Guid)"
+      role = $role
+      recommended_system = $rec
+    }
+  }
+  [PSCustomObject]@{
+    name = "Disk $($d.Number)"
+    path = "\\.\PhysicalDrive$($d.Number)"
+    model = "$($d.FriendlyName)"
+    transport = "$($d.BusType)"
+    pttype = "$($d.PartitionStyle)"
+    size_bytes = [int64]$d.Size
+    is_os_disk = [bool]($d.IsSystem -or $d.IsBoot)
+    partitions = @($parts)
+  }
+}
+$disks | ConvertTo-Json -Depth 6
+"""
+    proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=15)
+    raw_disks = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else []
+    if isinstance(raw_disks, dict):
+        raw_disks = [raw_disks]
+
+    destinations: list[dict[str, Any]] = []
+    for d in raw_disks:
+        for p in d.get("partitions", []):
+            for mp in p.get("mountpoints", []):
+                if mp.upper().startswith("C:"):
+                    continue
+                try:
+                    du = shutil.disk_usage(mp)
+                    if du.free >= 512 * 1024**2:
+                        destinations.append({
+                            "mountpoint": mp,
+                            "suggested_dir": str(Path(mp) / "CSI-System-Backups"),
+                            "device": p["path"],
+                            "disk_model": d.get("model", ""),
+                            "fstype": p.get("fstype", ""),
+                            "total_bytes": du.total,
+                            "free_bytes": du.free,
+                        })
+                except OSError:
+                    pass
+    raw_disks.sort(key=lambda d: (0 if d.get("is_os_disk") else 1, d.get("name", "")))
+    destinations.sort(key=lambda d: -d["free_bytes"])
+    is_admin = False
+    try:
+        import ctypes
+        is_admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        pass
+    return {
+        "platform": "windows",
+        "hostname": socket.gethostname(),
+        "is_privileged": is_admin,
+        "tools": _detect_imaging_tools(),
+        "disks": raw_disks,
+        "destinations": destinations,
+    }
+
+
+def _discover_system_disks() -> dict[str, Any]:
+    if IS_WINDOWS:
+        return _discover_windows_disks()
+    if IS_MACOS:
+        return {
+            "platform": "macos",
+            "hostname": socket.gethostname(),
+            "is_privileged": (os.geteuid() == 0) if hasattr(os, "geteuid") else False,
+            "tools": _detect_imaging_tools(),
+            "disks": [],
+            "destinations": [],
+            "note": "On macOS, use Time Machine or CSI CloudSync File/Snapshot Backup for user data and /Applications.",
+        }
+    return _discover_linux_disks()
+
+
+def _compress_pipeline_cmd(compression: str) -> tuple[list[str] | None, str]:
+    if compression == "zstd" and shutil.which("zstd"):
+        return (["zstd", "-T0", "-3", "-q", "-c"], ".zst")
+    if compression in ("gzip", "zstd"):
+        if shutil.which("pigz"):
+            return (["pigz", "-c"], ".gz")
+        if shutil.which("gzip"):
+            return (["gzip", "-c"], ".gz")
+    return (None, "")
+
+
+async def _stream_cmd_to_file(
+    job: dict[str, Any],
+    job_id: str,
+    src_cmd: list[str],
+    out_file: Path,
+    compression: str,
+    expected_bytes: int = 0,
+    step_label: str = "",
+) -> int:
+    comp_cmd, _ = _compress_pipeline_cmd(compression)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+
+    if comp_cmd:
+        p1 = await asyncio.create_subprocess_exec(
+            *src_cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        with open(out_file, "wb") as fout:
+            p2 = await asyncio.create_subprocess_exec(
+                *comp_cmd,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=fout,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _SYS_BACKUP_PROCS[job_id] = [p1, p2]
+
+            async def _pump() -> int:
+                total_in = 0
+                assert p1.stdout is not None and p2.stdin is not None
+                try:
+                    while True:
+                        if job.get("cancel_requested"):
+                            raise asyncio.CancelledError()
+                        chunk = await p1.stdout.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        p2.stdin.write(chunk)
+                        await p2.stdin.drain()
+                        total_in += len(chunk)
+                        elapsed = max(0.2, time.monotonic() - started)
+                        out_sz = out_file.stat().st_size if out_file.exists() else 0
+                        job["current_bytes_in"] = total_in
+                        job["current_bytes_out"] = out_sz
+                        job["speed_mbps"] = round((total_in / (1024 * 1024)) / elapsed, 1)
+                        if expected_bytes > 0:
+                            job["step_pct"] = min(99, int((total_in / expected_bytes) * 100))
+                finally:
+                    try:
+                        p2.stdin.close()
+                    except Exception:
+                        pass
+                return total_in
+
+            try:
+                await _pump()
+                rc1 = await p1.wait()
+                rc2 = await p2.wait()
+                err1 = (await p1.stderr.read()).decode(errors="ignore").strip() if p1.stderr else ""
+                err2 = (await p2.stderr.read()).decode(errors="ignore").strip() if p2.stderr else ""
+            except asyncio.CancelledError:
+                for p in (p1, p2):
+                    try:
+                        p.terminate()
+                    except Exception:
+                        pass
+                raise
+            finally:
+                _SYS_BACKUP_PROCS.pop(job_id, None)
+
+        if rc1 != 0 and not (src_cmd[0] == "tar" and rc1 == 1):
+            raise RuntimeError(f"{step_label} source command failed (rc={rc1}): {err1[:400]}")
+        if rc2 != 0:
+            raise RuntimeError(f"{step_label} compressor failed (rc={rc2}): {err2[:400]}")
+    else:
+        with open(out_file, "wb") as fout:
+            p1 = await asyncio.create_subprocess_exec(
+                *src_cmd,
+                stdout=fout,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _SYS_BACKUP_PROCS[job_id] = [p1]
+            try:
+                while p1.returncode is None:
+                    if job.get("cancel_requested"):
+                        p1.terminate()
+                        raise asyncio.CancelledError()
+                    out_sz = out_file.stat().st_size if out_file.exists() else 0
+                    elapsed = max(0.2, time.monotonic() - started)
+                    job["current_bytes_in"] = out_sz
+                    job["current_bytes_out"] = out_sz
+                    job["speed_mbps"] = round((out_sz / (1024 * 1024)) / elapsed, 1)
+                    if expected_bytes > 0:
+                        job["step_pct"] = min(99, int((out_sz / expected_bytes) * 100))
+                    try:
+                        await asyncio.wait_for(p1.wait(), timeout=0.6)
+                    except asyncio.TimeoutError:
+                        pass
+                err1 = (await p1.stderr.read()).decode(errors="ignore").strip() if p1.stderr else ""
+            finally:
+                _SYS_BACKUP_PROCS.pop(job_id, None)
+        if p1.returncode != 0 and not (src_cmd[0] == "tar" and p1.returncode == 1):
+            raise RuntimeError(f"{step_label} failed (rc={p1.returncode}): {err1[:400]}")
+
+    job["step_pct"] = 100
+    return out_file.stat().st_size if out_file.exists() else 0
+
+
+def _build_restore_guide(manifest: dict[str, Any]) -> tuple[str, str]:
+    disk = manifest.get("disk_path", "/dev/sdX")
+    comp = manifest.get("compression", "zstd")
+    decomp = "zstdcat" if comp == "zstd" else ("gzip -dc" if comp == "gzip" else "cat")
+    lines = [
+        f"CSI CloudSync Bare-Metal System & Partition Restore Guide",
+        f"=========================================================",
+        f"Backup Name : {manifest.get('backup_name')}",
+        f"Created At  : {manifest.get('created_at')}",
+        f"Source Host : {manifest.get('hostname')}",
+        f"Source Disk : {disk} ({manifest.get('disk_model')})",
+        f"Backup Mode : {manifest.get('mode')} ({manifest.get('engine')} / {comp})",
+        "",
+        "IMPORTANT: Run bare-metal OS restore from a Linux Mint / Ubuntu Live USB!",
+        "",
+        "1. Restore GPT/MBR Partition Table onto target disk (replace TARGET_DISK if different):",
+        f"   sudo sfdisk {disk} < partition-table.sfdisk",
+        f"   # (For GPT disks you can also use: sudo sgdisk --load-backup=partition-table.sgdisk.bin {disk})",
+        f"   sudo partprobe {disk}",
+        "",
+        "2. Restore Backed-Up Partitions:",
+    ]
+    sh_lines = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        f'TARGET_DISK="${{1:-{disk}}}"',
+        'BACKUP_DIR="$(cd "$(dirname "$0")" && pwd)"',
+        'echo "Restoring partition table to ${TARGET_DISK} from ${BACKUP_DIR}..."',
+        'read -r -p "WARNING: This overwrites ${TARGET_DISK}. Type YES to continue: " ANS',
+        '[ "${ANS}" = "YES" ] || exit 1',
+        'if [ -f "${BACKUP_DIR}/partition-table.sfdisk" ]; then',
+        '  sfdisk "${TARGET_DISK}" < "${BACKUP_DIR}/partition-table.sfdisk"',
+        '  partprobe "${TARGET_DISK}" || true',
+        '  sleep 2',
+        'fi',
+    ]
+    for art in manifest.get("artifacts", []):
+        fname = art.get("file", "")
+        kind = art.get("kind", "")
+        part = art.get("partition", "")
+        subvol = art.get("subvol", "")
+        if kind == "raw_img":
+            lines.append(f"   # Restore {part} ({art.get('role')}):")
+            lines.append(f"   {decomp} \"{fname}\" | sudo dd of={part} bs=4M status=progress conv=fsync")
+            sh_lines.append(f'{decomp} "${{BACKUP_DIR}}/{fname}" | dd of="{part}" bs=4M status=progress conv=fsync')
+        elif kind == "btrfs_send":
+            lines.append(f"   # Restore Btrfs subvolume {subvol or '/'} onto formatted {part}:")
+            lines.append(f"   sudo mkfs.btrfs -f {part}   # only once before first subvolume")
+            lines.append(f"   sudo mount {part} /mnt/restore_root")
+            lines.append(f"   {decomp} \"{fname}\" | sudo btrfs receive /mnt/restore_root/")
+            lines.append(f"   # Rename received RO snapshot to writable {subvol or '@'} via: sudo btrfs subvolume snapshot /mnt/restore_root/<snap> /mnt/restore_root/{subvol or '@'}")
+        elif kind == "tar_archive":
+            lines.append(f"   # Restore {part} ({art.get('mountpoint')}):")
+            lines.append(f"   sudo mount {part} /mnt/restore_part")
+            lines.append(f"   {decomp} \"{fname}\" | sudo tar --xattrs --acls --numeric-owner -xf - -C /mnt/restore_part")
+    lines.extend([
+        "",
+        "3. Verify Checksums before restoring:",
+        "   sha256sum -c SHA256SUMS.txt",
+        "",
+        "4. Reboot (if GRUB needs re-registering in UEFI NVRAM, boot Live USB and run grub-install).",
+    ])
+    sh_lines.append('echo "Restore steps finished. Check RESTORE-README.txt for Btrfs/GRUB finalization."')
+    return ("\n".join(lines) + "\n", "\n".join(sh_lines) + "\n")
+
+
+async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, disk: dict[str, Any], selected_parts: list[dict[str, Any]]) -> None:
+    job = _SYS_BACKUP_JOBS[job_id]
+    log = job["logs"]
+
+    def _log(msg: str) -> None:
+        ts = datetime.now().strftime("%H:%M:%S")
+        log.append(f"[{ts}] {msg}")
+        if len(log) > 250:
+            del log[:-250]
+
+    backup_dir = Path(job["backup_dir"])
+    temp_snaps: list[Path] = []
+    artifacts: list[dict[str, Any]] = []
+
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        _log(f"Starting {req.mode.upper()} backup of {disk['path']} ({disk['model']}) -> {backup_dir}")
+
+        if IS_WINDOWS:
+            job["current_step"] = "Running Windows System Image Backup (wbadmin)"
+            dest_drive = Path(req.dest_dir).anchor.rstrip("\\")
+            inc_drives = ",".join(sorted({mp.rstrip("\\") for p in selected_parts for mp in p.get("mountpoints", []) if mp})) or "C:"
+            cmd = ["wbadmin", "start", "backup", f"-backupTarget:{dest_drive}", f"-include:{inc_drives}", "-allCritical", "-quiet"]
+            _log(f"Executing: {' '.join(cmd)}")
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            _SYS_BACKUP_PROCS[job_id] = [proc]
+            assert proc.stdout is not None
+            while True:
+                line = await proc.stdout.readline()
+                if not line:
+                    break
+                txt = line.decode(errors="ignore").strip()
+                if txt:
+                    _log(txt)
+            rc = await proc.wait()
+            _SYS_BACKUP_PROCS.pop(job_id, None)
+            if rc != 0:
+                raise RuntimeError(f"wbadmin exited with code {rc} (make sure CSI CloudSync is run as Administrator).")
+            job["overall_pct"] = 100
+            job["status"] = "completed"
+            job["finished_at"] = _utc_now()
+            return
+
+        # Linux System / Disk / Partition Imaging
+        _, comp_ext = _compress_pipeline_cmd(req.compression)
+        total_steps = len(selected_parts) + 2  # metadata + partitions + checksums
+        done_steps = 0
+
+        # Step 1: Save GPT / MBR Partition Table & Disk Layout
+        job["current_step"] = "Saving GPT/MBR partition table & disk metadata"
+        _log(f"Saving partition table for {disk['path']}...")
+        (backup_dir / "lsblk.json").write_text(json.dumps(disk, indent=2), encoding="utf-8")
+        if Path("/etc/fstab").is_file():
+            shutil.copy2("/etc/fstab", backup_dir / "fstab.bak")
+        if shutil.which("sfdisk"):
+            p_sf = subprocess.run(["sfdisk", "-d", disk["path"]], capture_output=True, text=True, timeout=15)
+            if p_sf.returncode == 0 and p_sf.stdout.strip():
+                (backup_dir / "partition-table.sfdisk").write_text(p_sf.stdout, encoding="utf-8")
+                _log("Saved partition-table.sfdisk")
+        if shutil.which("sgdisk") and disk.get("pttype") == "GPT":
+            p_sg = subprocess.run(["sgdisk", f"--backup={backup_dir / 'partition-table.sgdisk.bin'}", disk["path"]], capture_output=True, text=True, timeout=15)
+            if p_sg.returncode == 0:
+                _log("Saved GPT binary header (partition-table.sgdisk.bin)")
+        subprocess.run(["dd", f"if={disk['path']}", f"of={backup_dir / 'mbr-gpt-header.bin'}", "bs=1M", "count=1", "status=none"], capture_output=True, timeout=20)
+        done_steps += 1
+        job["overall_pct"] = int((done_steps / total_steps) * 100)
+
+        # Step 2: Image each selected partition
+        for idx, part in enumerate(selected_parts, start=1):
+            if job.get("cancel_requested"):
+                raise asyncio.CancelledError()
+            p_path = part["path"]
+            p_name = part["name"]
+            p_role = part.get("role", "data")
+            p_fs = (part.get("fstype") or "").lower()
+            p_mounts = part.get("mountpoints") or []
+            p_size = int(part.get("size_bytes") or 0)
+            p_used = int(part.get("fsused_bytes") or 0)
+
+            job["step_pct"] = 0
+            job["current_bytes_in"] = 0
+            job["current_bytes_out"] = 0
+
+            # EFI / VFAT or explicit raw mode -> exact block-level compressed image
+            if req.engine == "raw" or p_role == "efi" or p_fs in ("vfat", "fat32", "fat16") or not p_mounts:
+                out_name = f"{p_name}_{p_role}.img{comp_ext}"
+                out_path = backup_dir / out_name
+                job["current_step"] = f"[{idx}/{len(selected_parts)}] Imaging {p_path} ({p_role.upper()} — Raw Block)"
+                _log(f"Imaging {p_path} ({p_role}, {p_fs or 'raw'}) -> {out_name}")
+                written = await _stream_cmd_to_file(
+                    job,
+                    job_id,
+                    ["dd", f"if={p_path}", "bs=4M", "status=none"],
+                    out_path,
+                    req.compression,
+                    expected_bytes=p_size,
+                    step_label=p_path,
+                )
+                artifacts.append({
+                    "file": out_name,
+                    "kind": "raw_img",
+                    "partition": p_path,
+                    "role": p_role,
+                    "fstype": p_fs,
+                    "size_bytes": written,
+                })
+                _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB compressed)")
+
+            elif p_fs == "btrfs" and shutil.which("btrfs"):
+                # Crash-consistent live Btrfs read-only snapshot(s) + btrfs send
+                # Deduplicate mountpoints that share the same subvolume; capture "/" and "/home" if both on this partition
+                target_mounts: list[tuple[str, str]] = []
+                if "/" in p_mounts:
+                    target_mounts.append(("/", "root"))
+                if "/home" in p_mounts:
+                    target_mounts.append(("/home", "home"))
+                if not target_mounts:
+                    target_mounts.append((p_mounts[0], p_role))
+
+                for mp, label in target_mounts:
+                    if job.get("cancel_requested"):
+                        raise asyncio.CancelledError()
+                    snap_dir = Path(mp) / f".csi-sysbackup-ro-{job_id}-{label}"
+                    job["current_step"] = f"[{idx}/{len(selected_parts)}] Live Btrfs Snapshot {p_path} ({mp})"
+                    _log(f"Creating atomic read-only Btrfs snapshot of {mp} -> {snap_dir}")
+                    p_snap = subprocess.run(["btrfs", "subvolume", "snapshot", "-r", mp, str(snap_dir)], capture_output=True, text=True, timeout=30)
+                    if p_snap.returncode != 0:
+                        raise RuntimeError(f"btrfs snapshot failed for {mp}: {p_snap.stderr.strip()}")
+                    temp_snaps.append(snap_dir)
+                    # Flush snapshot metadata to disk
+                    subprocess.run(["sync"], timeout=15)
+
+                    out_name = f"{p_name}_{label}.btrfs{comp_ext}"
+                    out_path = backup_dir / out_name
+                    _log(f"Streaming btrfs send ({mp}) -> {out_name}")
+                    written = await _stream_cmd_to_file(
+                        job,
+                        job_id,
+                        ["btrfs", "send", "-q", str(snap_dir)],
+                        out_path,
+                        req.compression,
+                        expected_bytes=p_used or p_size,
+                        step_label=f"btrfs send {mp}",
+                    )
+                    artifacts.append({
+                        "file": out_name,
+                        "kind": "btrfs_send",
+                        "partition": p_path,
+                        "mountpoint": mp,
+                        "subvol": "@" if mp == "/" else ("@home" if mp == "/home" else label),
+                        "role": p_role,
+                        "fstype": p_fs,
+                        "size_bytes": written,
+                    })
+                    _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB compressed)")
+
+                    # Immediately release snapshot after streaming
+                    subprocess.run(["btrfs", "subvolume", "delete", str(snap_dir)], capture_output=True, text=True, timeout=30)
+                    if snap_dir in temp_snaps:
+                        temp_snaps.remove(snap_dir)
+            else:
+                # Mounted ext4 / xfs / other Linux filesystem -> ACL/xattr-preserving filesystem archive
+                mp = "/" if "/" in p_mounts else p_mounts[0]
+                out_name = f"{p_name}_{p_role}.tar{comp_ext}"
+                out_path = backup_dir / out_name
+                job["current_step"] = f"[{idx}/{len(selected_parts)}] Archiving {p_path} ({mp})"
+                _log(f"Creating live filesystem archive of {p_path} ({mp}) -> {out_name}")
+                tar_cmd = [
+                    "tar",
+                    "--one-file-system",
+                    "--acls",
+                    "--xattrs",
+                    "--numeric-owner",
+                    "--warning=no-file-changed",
+                    "--exclude=./proc/*",
+                    "--exclude=./sys/*",
+                    "--exclude=./dev/*",
+                    "--exclude=./run/*",
+                    "--exclude=./tmp/*",
+                    "--exclude=./mnt/*",
+                    "--exclude=./media/*",
+                    f"--exclude={str(backup_dir)}",
+                    "-cf",
+                    "-",
+                    "-C",
+                    mp,
+                    ".",
+                ]
+                written = await _stream_cmd_to_file(
+                    job,
+                    job_id,
+                    tar_cmd,
+                    out_path,
+                    req.compression,
+                    expected_bytes=p_used or p_size,
+                    step_label=f"tar {mp}",
+                )
+                artifacts.append({
+                    "file": out_name,
+                    "kind": "tar_archive",
+                    "partition": p_path,
+                    "mountpoint": mp,
+                    "role": p_role,
+                    "fstype": p_fs,
+                    "size_bytes": written,
+                })
+                _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB compressed)")
+
+            done_steps += 1
+            job["overall_pct"] = int((done_steps / total_steps) * 100)
+
+        # Step 3: Checksums + Restore Guide + Manifest
+        job["current_step"] = "Generating SHA-256 checksums & restore script"
+        total_out = sum(int(a.get("size_bytes") or 0) for a in artifacts)
+        manifest = {
+            "backup_name": job["backup_name"],
+            "created_at": job["started_at"],
+            "completed_at": _utc_now(),
+            "hostname": socket.gethostname(),
+            "platform": "linux",
+            "mode": req.mode,
+            "engine": req.engine,
+            "compression": req.compression,
+            "disk_path": disk["path"],
+            "disk_model": disk["model"],
+            "disk_pttype": disk.get("pttype", ""),
+            "disk_size_bytes": disk.get("size_bytes", 0),
+            "partitions": [p["path"] for p in selected_parts],
+            "artifacts": artifacts,
+            "total_size_bytes": total_out,
+            "backup_dir": str(backup_dir),
+        }
+        readme_txt, restore_sh = _build_restore_guide(manifest)
+        (backup_dir / "RESTORE-README.txt").write_text(readme_txt, encoding="utf-8")
+        restore_sh_path = backup_dir / "restore.sh"
+        restore_sh_path.write_text(restore_sh, encoding="utf-8")
+        restore_sh_path.chmod(0o755)
+
+        if req.verify_checksum:
+            _log("Computing SHA-256 checksums for all backup images...")
+            sums: list[str] = []
+            for art in artifacts:
+                fpath = backup_dir / art["file"]
+                if fpath.is_file():
+                    h = hashlib.sha256()
+                    with open(fpath, "rb") as fh:
+                        for blk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
+                            h.update(blk)
+                    digest = h.hexdigest()
+                    art["sha256"] = digest
+                    sums.append(f"{digest}  {art['file']}")
+            (backup_dir / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+            _log("Saved SHA256SUMS.txt")
+
+        (backup_dir / "backup-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        job["artifacts"] = artifacts
+        job["total_size_bytes"] = total_out
+        job["overall_pct"] = 100
+        job["current_step"] = "Backup completed successfully"
+        job["status"] = "completed"
+        job["finished_at"] = _utc_now()
+        _log(f"ALL DONE! Total backup size: {round(total_out / (1024 * 1024), 1)} MB saved in {backup_dir}")
+        try:
+            await _send_backup_alert(
+                f"System Backup ({job['backup_name']})",
+                "success",
+                f"Backed up {len(selected_parts)} partition(s) from {disk['path']} ({round(total_out / (1024**3), 2)} GB) -> {backup_dir}",
+            )
+        except Exception:
+            pass
+
+    except asyncio.CancelledError:
+        job["status"] = "cancelled"
+        job["current_step"] = "Cancelled by user"
+        job["finished_at"] = _utc_now()
+        _log("Backup cancelled by user.")
+    except Exception as exc:
+        job["status"] = "failed"
+        job["error"] = str(exc)
+        job["current_step"] = f"Failed: {exc}"
+        job["finished_at"] = _utc_now()
+        _log(f"ERROR: {exc}")
+        try:
+            await _send_backup_alert(f"System Backup ({job['backup_name']})", "failed", str(exc))
+        except Exception:
+            pass
+    finally:
+        for snap_dir in list(temp_snaps):
+            try:
+                subprocess.run(["btrfs", "subvolume", "delete", str(snap_dir)], capture_output=True, text=True, timeout=30)
+                _log(f"Cleaned up temporary snapshot {snap_dir}")
+            except Exception:
+                pass
+
+
+@app.get("/api/system-backup/disks", dependencies=[Depends(require_auth)])
+async def system_backup_disks() -> dict[str, Any]:
+    try:
+        data = await asyncio.to_thread(_discover_system_disks)
+        return {"status": "ok", **data}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Disk discovery failed: {exc}")
+
+
+@app.post("/api/system-backup/start", dependencies=[Depends(require_auth)])
+async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
+    info = await asyncio.to_thread(_discover_system_disks)
+    if not info.get("is_privileged"):
+        raise HTTPException(
+            status_code=403,
+            detail="System/Disk imaging requires root/Administrator privileges. On Linux, run via the csi-cloudsync systemd service or sudo.",
+        )
+
+    disk = next((d for d in info.get("disks", []) if d["path"] == req.disk_path), None)
+    if not disk:
+        raise HTTPException(status_code=404, detail=f"Disk not found: {req.disk_path}")
+
+    all_parts = disk.get("partitions", [])
+    if req.mode == "system":
+        if req.partitions:
+            wanted = set(req.partitions)
+            selected = [p for p in all_parts if p["path"] in wanted]
+        else:
+            selected = [p for p in all_parts if p.get("recommended_system")]
+    elif req.mode == "disk":
+        selected = [p for p in all_parts if req.include_swap or p.get("role") != "swap"]
+    else:
+        wanted = set(req.partitions)
+        selected = [p for p in all_parts if p["path"] in wanted]
+
+    if not req.include_swap:
+        selected = [p for p in selected if p.get("role") != "swap"]
+    if not selected:
+        raise HTTPException(status_code=400, detail="Please select at least one partition to back up.")
+
+    dest_root = Path(req.dest_dir).expanduser().resolve()
+    # Prevent saving a disk image onto a partition that is currently being backed up
+    try:
+        dest_root.mkdir(parents=True, exist_ok=True)
+        dest_dev = os.stat(dest_root).st_dev
+        for p in selected:
+            for mp in p.get("mountpoints", []):
+                if mp and mp != "[SWAP]" and Path(mp).exists():
+                    if os.stat(mp).st_dev == dest_dev:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Destination '{dest_root}' is on the same partition ({p['path']} mounted at {mp}) being backed up. Please choose a different drive (e.g. /mnt/480 or external USB/NAS).",
+                        )
+    except HTTPException:
+        raise
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Cannot access destination directory '{req.dest_dir}': {exc}")
+
+    # Only allow 1 active imaging job at a time to protect disk I/O
+    running = [j for j in _SYS_BACKUP_JOBS.values() if j.get("status") == "running"]
+    if running:
+        raise HTTPException(status_code=409, detail=f"System backup '{running[0]['backup_name']}' is already running.")
+
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    safe_host = re.sub(r"[^A-Za-z0-9._-]+", "-", socket.gethostname()).strip("-") or "system"
+    raw_name = (req.backup_name or f"{safe_host}_{req.mode}_{stamp}").strip()
+    backup_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_") or f"sysbackup_{stamp}"
+    backup_dir = dest_root / backup_name
+
+    job_id = f"sys_{uuid.uuid4().hex[:8]}"
+    _SYS_BACKUP_JOBS[job_id] = {
+        "id": job_id,
+        "backup_name": backup_name,
+        "backup_dir": str(backup_dir),
+        "dest_dir": str(dest_root),
+        "mode": req.mode,
+        "engine": req.engine,
+        "compression": req.compression,
+        "disk_path": disk["path"],
+        "disk_model": disk["model"],
+        "partitions": [p["path"] for p in selected],
+        "status": "running",
+        "overall_pct": 0,
+        "step_pct": 0,
+        "current_step": "Initializing...",
+        "current_bytes_in": 0,
+        "current_bytes_out": 0,
+        "speed_mbps": 0.0,
+        "total_size_bytes": 0,
+        "artifacts": [],
+        "logs": [],
+        "error": "",
+        "cancel_requested": False,
+        "started_at": _utc_now(),
+        "finished_at": None,
+    }
+    _set_setting("sysbackup_last_dest", str(dest_root))
+    asyncio.create_task(_run_system_backup_job(job_id, req, disk, selected))
+    return {"status": "ok", "job": _SYS_BACKUP_JOBS[job_id]}
+
+
+@app.get("/api/system-backup/jobs", dependencies=[Depends(require_auth)])
+async def system_backup_jobs() -> dict[str, Any]:
+    jobs = sorted(_SYS_BACKUP_JOBS.values(), key=lambda j: j.get("started_at") or "", reverse=True)
+    return {"status": "ok", "jobs": jobs[:20], "last_dest": _get_setting("sysbackup_last_dest", "")}
+
+
+@app.post("/api/system-backup/jobs/{job_id}/cancel", dependencies=[Depends(require_auth)])
+async def system_backup_cancel(job_id: str) -> dict[str, Any]:
+    job = _SYS_BACKUP_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job["cancel_requested"] = True
+    for proc in _SYS_BACKUP_PROCS.get(job_id, []):
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    return {"status": "ok", "id": job_id}
+
+
+@app.get("/api/system-backup/backups", dependencies=[Depends(require_auth)])
+async def system_backup_list(dest_dir: str = "") -> dict[str, Any]:
+    roots: list[Path] = []
+    if dest_dir.strip():
+        roots.append(Path(dest_dir.strip()))
+    last_dest = _get_setting("sysbackup_last_dest", "")
+    if last_dest:
+        roots.append(Path(last_dest))
+    try:
+        info = await asyncio.to_thread(_discover_system_disks)
+        for d in info.get("destinations", []):
+            roots.append(Path(d["suggested_dir"]))
+    except Exception:
+        pass
+
+    seen: set[str] = set()
+    backups: list[dict[str, Any]] = []
+    for r in roots:
+        if not r.is_dir():
+            continue
+        try:
+            for ch in r.iterdir():
+                mf = ch / "backup-manifest.json"
+                if mf.is_file():
+                    key = str(ch.resolve())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    try:
+                        data = json.loads(mf.read_text(encoding="utf-8"))
+                        readme = ch / "RESTORE-README.txt"
+                        data["restore_guide"] = readme.read_text(encoding="utf-8") if readme.is_file() else ""
+                        backups.append(data)
+                    except Exception:
+                        pass
+        except OSError:
+            pass
+    backups.sort(key=lambda b: b.get("created_at") or "", reverse=True)
+    return {"status": "ok", "backups": backups[:30]}
 
 
 # ---------- v1.5.0 Pro Modules (100% Original MIT Clean-Room Implementations) ----------
