@@ -399,7 +399,7 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.12.0</span></h1>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.13.0</span></h1>
         <small>Visual Dual-Pane Sync • System &amp; Disk Backup (EFI + OS) • Snapshots • 70+ Clouds</small>
       </div>
     </div>
@@ -931,7 +931,7 @@
           <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; margin:16px 0 8px;">Step ③ — Choose Destination Drive &amp; Start Backup</div>
           <div id="sysDestChips" class="dest-chips"></div>
 
-          <div class="extra-opts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+          <div class="extra-opts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:10px;">
             <div>
               <label>Destination Folder (Different Drive / USB / NAS)</label>
               <div class="row">
@@ -940,8 +940,15 @@
               </div>
             </div>
             <div>
-              <label>Backup Name (Optional)</label>
-              <input id="sysBackupName" placeholder="Auto: hostname_system_YYYY-MM-DD" />
+              <label>Backup / Schedule Name</label>
+              <input id="sysBackupName" placeholder="e.g. Ryzen-Mint-System" />
+            </div>
+            <div>
+              <label>Backup Type (Full / Incremental)</label>
+              <select id="sysBackupType">
+                <option value="incremental" selected>⚡ Incremental (Fast — Changed Blocks Only, auto-Full 1st run)</option>
+                <option value="full">📦 Full Backup (Complete Standalone Image)</option>
+              </select>
             </div>
             <div>
               <label>Imaging Engine</label>
@@ -958,14 +965,55 @@
                 <option value="none">None (Uncompressed Raw)</option>
               </select>
             </div>
+            <div>
+              <label>🔒 AES-256-GCM Encryption Password (Optional)</label>
+              <input id="sysEncryptPass" type="password" placeholder="Leave blank for unencrypted" autocomplete="new-password" />
+            </div>
+            <div>
+              <label>⏰ Automated Schedule</label>
+              <select id="sysScheduleFreq" onchange="toggleSysScheduleFields()">
+                <option value="daily" selected>Daily (Automated)</option>
+                <option value="weekly">Weekly (Automated)</option>
+                <option value="monthly">Monthly (Automated)</option>
+                <option value="every_12h">Every 12 Hours</option>
+                <option value="every_6h">Every 6 Hours</option>
+              </select>
+            </div>
+            <div id="sysSchedTimeWrap">
+              <label>Run Time (Local)</label>
+              <input id="sysScheduleTime" type="time" value="02:00" />
+            </div>
+            <div id="sysSchedDowWrap" style="display:none;">
+              <label>Day of Week</label>
+              <select id="sysScheduleDow">
+                <option value="6" selected>Sunday</option>
+                <option value="0">Monday</option>
+                <option value="1">Tuesday</option>
+                <option value="2">Wednesday</option>
+                <option value="3">Thursday</option>
+                <option value="4">Friday</option>
+                <option value="5">Saturday</option>
+              </select>
+            </div>
+            <div id="sysSchedDomWrap" style="display:none;">
+              <label>Day of Month (1–28)</label>
+              <input id="sysScheduleDom" type="number" min="1" max="28" value="1" />
+            </div>
+            <div>
+              <label>Retention (Keep Last N Backups)</label>
+              <input id="sysKeepLast" type="number" min="0" max="100" value="5" title="0 = keep all backups" />
+            </div>
           </div>
 
-          <div class="row" style="margin-top:12px; justify-content:space-between; flex-wrap:wrap;">
+          <div class="row" style="margin-top:14px; justify-content:space-between; flex-wrap:wrap; gap:10px;">
             <div class="row" style="gap:16px; flex-wrap:wrap;">
               <label class="chk-row"><input type="checkbox" id="sysVerifySha" checked /> ✓ Generate SHA-256 Checksums</label>
               <label class="chk-row"><input type="checkbox" id="sysIncludeSwap" onchange="renderSystemDisks()" /> Include Swap Partition</label>
             </div>
-            <button id="sysStartBtn" class="btn btn-green" style="font-size:14px; padding:10px 20px;" onclick="startSystemBackup()">🚀 Start System / Disk Backup</button>
+            <div class="row" style="gap:10px; flex-wrap:wrap;">
+              <button id="sysSaveSchedBtn" class="btn btn-primary" style="font-size:13.5px; padding:10px 16px;" onclick="saveSystemBackupSchedule()">⏰ Save Automated Schedule</button>
+              <button id="sysStartBtn" class="btn btn-green" style="font-size:14px; padding:10px 20px;" onclick="startSystemBackup()">🚀 Start Backup Now</button>
+            </div>
           </div>
         </div>
 
@@ -984,6 +1032,24 @@
           </div>
           <div id="sysProgStats" style="font-size:12.5px; color:var(--muted); display:flex; gap:18px; flex-wrap:wrap;"></div>
           <div id="sysProgLogs" class="sys-log-box"></div>
+        </div>
+
+        <!-- AUTOMATED SYSTEM BACKUP SCHEDULES -->
+        <div class="card">
+          <div class="card-title">
+            <span>⏰ Automated System Backup Schedules</span>
+            <button class="btn btn-sm" onclick="loadSystemBackupSchedules()">↻ Refresh</button>
+          </div>
+          <div style="overflow:auto;">
+            <table>
+              <thead>
+                <tr><th>Schedule Name</th><th>Source &amp; Target</th><th>Type &amp; Security</th><th>Cadence / Next Run</th><th>Last Run</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="sysSchedulesBody">
+                <tr><td colspan="6" style="color:var(--muted);">No automated system backup schedules yet. Configure above and click "⏰ Save Automated Schedule".</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <!-- SAVED SYSTEM BACKUPS -->
@@ -2717,6 +2783,7 @@ function switchMainTab(tab) {
   try { localStorage.setItem('csi_active_tab', tab); } catch (_) {}
   if (tab === 'os') {
     loadSystemDisks();
+    loadSystemBackupSchedules();
     loadSavedSystemBackups();
     pollSystemBackupJobs();
   }
@@ -3068,7 +3135,7 @@ function switchOsSubTab(sub) {
   document.getElementById('osLocalPane').style.display = sub === 'local' ? 'block' : 'none';
   document.getElementById('osUrBackupPane').style.display = sub === 'urbackup' ? 'block' : 'none';
   if (sub === 'urbackup') loadUrBackupConfigAndStatus();
-  if (sub === 'local') { loadSystemDisks(); loadSavedSystemBackups(); }
+  if (sub === 'local') { loadSystemDisks(); loadSystemBackupSchedules(); loadSavedSystemBackups(); }
 }
 
 function selectSysMode(mode) {
@@ -3293,19 +3360,140 @@ async function startSystemBackup() {
         backup_name: document.getElementById('sysBackupName').value.trim(),
         engine: document.getElementById('sysEngine').value,
         compression: document.getElementById('sysCompression').value,
+        backup_type: document.getElementById('sysBackupType').value,
+        encrypt_password: document.getElementById('sysEncryptPass').value,
+        keep_last: Number(document.getElementById('sysKeepLast').value || 0),
         include_swap: document.getElementById('sysIncludeSwap').checked,
         verify_checksum: document.getElementById('sysVerifySha').checked,
       }),
     });
     sysState.activeJobId = r.job.id;
     renderSysJobProgress(r.job);
-    toast(`Started ${sysState.mode.toUpperCase()} backup: ${r.job.backup_name}`);
+    toast(`Started ${r.job.backup_type.toUpperCase()}${r.job.encrypted ? ' 🔒 Encrypted' : ''} backup: ${r.job.backup_name}`);
     startSysJobPolling();
   } catch (e) {
     toast(`Cannot start backup: ${e.message}`);
   } finally {
     btn.disabled = false;
   }
+}
+
+function toggleSysScheduleFields() {
+  const f = document.getElementById('sysScheduleFreq')?.value || 'daily';
+  document.getElementById('sysSchedTimeWrap').style.display = (f === 'daily' || f === 'weekly' || f === 'monthly') ? 'block' : 'none';
+  document.getElementById('sysSchedDowWrap').style.display = f === 'weekly' ? 'block' : 'none';
+  document.getElementById('sysSchedDomWrap').style.display = f === 'monthly' ? 'block' : 'none';
+}
+
+async function saveSystemBackupSchedule() {
+  const dest_dir = document.getElementById('sysDestDir').value.trim();
+  const partitions = Array.from(sysState.selectedParts);
+  if (!sysState.selectedDisk || !partitions.length) {
+    return toast('Select a source drive and partitions first (Step ②).');
+  }
+  if (!dest_dir) return toast('Choose a destination drive/folder first (Step ③).');
+  const name = document.getElementById('sysBackupName').value.trim() || `${state.hostname || 'System'} (${sysState.mode.toUpperCase()})`;
+  try {
+    const r = await api('/api/system-backup/schedules', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        mode: sysState.mode,
+        disk_path: sysState.selectedDisk,
+        partitions,
+        dest_dir,
+        engine: document.getElementById('sysEngine').value,
+        compression: document.getElementById('sysCompression').value,
+        backup_type: document.getElementById('sysBackupType').value,
+        encrypt_password: document.getElementById('sysEncryptPass').value,
+        schedule: document.getElementById('sysScheduleFreq').value,
+        run_time: document.getElementById('sysScheduleTime').value || '02:00',
+        run_dow: Number(document.getElementById('sysScheduleDow').value || 6),
+        run_dom: Number(document.getElementById('sysScheduleDom').value || 1),
+        keep_last: Number(document.getElementById('sysKeepLast').value || 5),
+        include_swap: document.getElementById('sysIncludeSwap').checked,
+        verify_checksum: document.getElementById('sysVerifySha').checked,
+      }),
+    });
+    toast(`✓ Saved automated schedule "${name}" (Next run: ${r.next_run_at})`);
+    loadSystemBackupSchedules();
+  } catch (e) {
+    toast(`Schedule error: ${e.message}`);
+  }
+}
+
+async function loadSystemBackupSchedules() {
+  try {
+    const r = await api('/api/system-backup/schedules');
+    const list = r.schedules || [];
+    const tb = document.getElementById('sysSchedulesBody');
+    if (!tb) return;
+    if (!list.length) {
+      tb.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">No automated system backup schedules yet. Configure above and click "⏰ Save Automated Schedule".</td></tr>`;
+      return;
+    }
+    const dowNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    tb.innerHTML = list.map(s => {
+      let cad = s.schedule;
+      if (s.schedule === 'daily') cad = `Daily @ ${s.run_time}`;
+      else if (s.schedule === 'weekly') cad = `Weekly (${dowNames[s.run_dow] || 'Sun'}) @ ${s.run_time}`;
+      else if (s.schedule === 'monthly') cad = `Monthly (Day ${s.run_dom}) @ ${s.run_time}`;
+      else if (s.schedule === 'every_12h') cad = 'Every 12 hours';
+      else if (s.schedule === 'every_6h') cad = 'Every 6 hours';
+      return `
+        <tr>
+          <td>
+            <b>${esc(s.name)}</b><br/>
+            <span class="tag ${s.enabled ? 'tag-ok' : 'tag-warn'}">${s.enabled ? 'ACTIVE' : 'PAUSED'}</span>
+            ${s.keep_last ? `<span class="tag">Keep ${Number(s.keep_last)}</span>` : ''}
+          </td>
+          <td style="font-size:12px;">
+            <b>${esc(s.disk_path)}</b> (${esc((s.partitions || []).join(', '))})<br/>
+            <code style="color:var(--muted);">${esc(s.dest_dir)}</code>
+          </td>
+          <td>
+            <span class="tag tag-purple">${esc((s.backup_type || 'full').toUpperCase())}</span>
+            ${s.encrypted ? '<span class="tag tag-ok">🔒 AES-256</span>' : '<span class="tag">Plain</span>'}
+            <br/><span style="font-size:11px;color:var(--muted);">${esc((s.engine || 'smart').toUpperCase())} / ${esc((s.compression || 'zstd').toUpperCase())}</span>
+          </td>
+          <td style="font-size:12px;"><b>${esc(cad)}</b><br/><span style="color:var(--muted);">Next: ${esc(s.next_run_at || '—')}</span></td>
+          <td style="font-size:12px;">${esc((s.last_run_at || 'Never').replace('T', ' ').replace('Z', ''))}<br/><span style="color:var(--muted);">${esc(s.last_status || '')}</span></td>
+          <td>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-sm btn-green" onclick="runSystemScheduleNow('${esc(s.id)}')">▶ Run</button>
+              <button class="btn btn-sm" onclick="toggleSystemSchedule('${esc(s.id)}')">${s.enabled ? '⏸ Pause' : '▶ Resume'}</button>
+              <button class="btn btn-sm btn-danger" onclick="deleteSystemSchedule('${esc(s.id)}')">🗑️</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+  } catch (_) {}
+}
+
+async function runSystemScheduleNow(id) {
+  try {
+    const r = await api(`/api/system-backup/schedules/${encodeURIComponent(id)}/run`, { method: 'POST' });
+    sysState.activeJobId = r.job.id;
+    renderSysJobProgress(r.job);
+    toast(`Started scheduled backup: ${r.job.backup_name}`);
+    startSysJobPolling();
+  } catch (e) { toast(`Run error: ${e.message}`); }
+}
+
+async function toggleSystemSchedule(id) {
+  try {
+    await api(`/api/system-backup/schedules/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+    loadSystemBackupSchedules();
+  } catch (e) { toast(`Toggle error: ${e.message}`); }
+}
+
+async function deleteSystemSchedule(id) {
+  if (!confirm('Delete this automated system backup schedule?')) return;
+  try {
+    await api(`/api/system-backup/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    loadSystemBackupSchedules();
+    toast('Schedule deleted.');
+  } catch (e) { toast(`Delete error: ${e.message}`); }
 }
 
 function renderSysJobProgress(job) {
@@ -3377,7 +3565,13 @@ async function loadSavedSystemBackups() {
     }
     tb.innerHTML = sysState.savedBackups.map((b, i) => `
       <tr>
-        <td><b>${esc(b.backup_name)}</b><br/><code style="font-size:11px;color:var(--muted);">${esc(b.backup_dir)}</code></td>
+        <td>
+          <b>${esc(b.backup_name)}</b>
+          ${b.encrypted ? '<span class="tag tag-ok">🔒 AES-256</span>' : ''}
+          <span class="tag ${b.actual_backup_type === 'incremental' ? 'tag-run' : 'tag-purple'}">${esc((b.actual_backup_type || b.backup_type || 'full').toUpperCase())}</span>
+          <br/><code style="font-size:11px;color:var(--muted);">${esc(b.backup_dir)}</code>
+          ${b.parent_backup ? `<br/><span style="font-size:11px;color:var(--muted);">↳ Parent: ${esc(b.parent_backup)}</span>` : ''}
+        </td>
         <td><b>${esc(b.disk_path)}</b> (${esc(b.disk_model || '')})<br/><span style="font-size:11.5px;color:var(--muted);">${esc((b.partitions || []).join(', '))}</span></td>
         <td><span class="tag tag-purple">${esc((b.engine || 'smart').toUpperCase())} / ${esc((b.compression || 'zstd').toUpperCase())}</span><br/><b>${fmtBytes(b.total_size_bytes || 0)}</b></td>
         <td style="font-size:12px;">${esc((b.created_at || '').replace('T', ' ').replace('Z', ''))}</td>

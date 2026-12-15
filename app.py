@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
-APP_VERSION = "1.12.0"
+APP_VERSION = "1.13.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -240,6 +240,35 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS app_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS system_backup_schedules (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                mode TEXT NOT NULL DEFAULT 'system',
+                disk_path TEXT NOT NULL,
+                partitions_json TEXT NOT NULL DEFAULT '[]',
+                dest_dir TEXT NOT NULL,
+                engine TEXT NOT NULL DEFAULT 'smart',
+                compression TEXT NOT NULL DEFAULT 'zstd',
+                backup_type TEXT NOT NULL DEFAULT 'incremental',
+                encrypt_secret TEXT NOT NULL DEFAULT '',
+                schedule TEXT NOT NULL DEFAULT 'daily',
+                run_time TEXT NOT NULL DEFAULT '02:00',
+                run_dow INTEGER NOT NULL DEFAULT 6,
+                run_dom INTEGER NOT NULL DEFAULT 1,
+                keep_last INTEGER NOT NULL DEFAULT 5,
+                include_swap INTEGER NOT NULL DEFAULT 0,
+                verify_checksum INTEGER NOT NULL DEFAULT 1,
+                last_run_at TEXT,
+                last_status TEXT,
+                last_backup_name TEXT,
+                next_run_at TEXT,
+                created_at TEXT NOT NULL
             )
             """
         )
@@ -1353,10 +1382,12 @@ def _start_profile_row(r: dict[str, Any]) -> dict[str, Any]:
 async def lifespan(_app: FastAPI):
     init_db()
     task = asyncio.create_task(_scheduler_loop())
+    sys_task = asyncio.create_task(_sys_backup_scheduler_loop())
     try:
         yield
     finally:
         task.cancel()
+        sys_task.cancel()
         for m in list(ACTIVE_MOUNTS.values()):
             proc = m.get("proc")
             if proc and proc.returncode is None:
@@ -2769,8 +2800,197 @@ class SystemBackupStartRequest(BaseModel):
     backup_name: str = ""
     engine: str = Field("smart", pattern="^(smart|raw)$")
     compression: str = Field("zstd", pattern="^(zstd|gzip|none)$")
+    backup_type: str = Field("full", pattern="^(full|incremental)$")
+    encrypt_password: str = ""
+    keep_last: int = Field(0, ge=0, le=100)
+    chain_key: str = ""
+    schedule_id: str = ""
     include_swap: bool = False
     verify_checksum: bool = True
+
+
+class SystemBackupScheduleRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    mode: str = Field("system", pattern="^(system|disk|partition)$")
+    disk_path: str = Field(..., min_length=1, max_length=128)
+    partitions: list[str] = Field(default_factory=list)
+    dest_dir: str = Field(..., min_length=1, max_length=512)
+    engine: str = Field("smart", pattern="^(smart|raw)$")
+    compression: str = Field("zstd", pattern="^(zstd|gzip|none)$")
+    backup_type: str = Field("incremental", pattern="^(full|incremental)$")
+    encrypt_password: str = ""
+    schedule: str = Field("daily", pattern="^(every_6h|every_12h|daily|weekly|monthly)$")
+    run_time: str = Field("02:00", pattern=r"^\d{2}:\d{2}$")
+    run_dow: int = Field(6, ge=0, le=6)
+    run_dom: int = Field(1, ge=1, le=28)
+    keep_last: int = Field(5, ge=0, le=100)
+    include_swap: bool = False
+    verify_checksum: bool = True
+
+
+CSIE_MAGIC = b"CSIE1"
+CSIE_CHUNK_SIZE = 4 * 1024 * 1024  # 4 MiB streaming AES-256-GCM chunks
+
+DECRYPT_PY_SCRIPT = r'''#!/usr/bin/env python3
+"""
+CSI CloudSync AES-256-GCM Streaming Image Decryptor (CSIE1 Format).
+Usage:
+  python3 decrypt.py <file.enc> [output_file]   # omit output_file to stream to stdout
+  CSI_BACKUP_PASSWORD="secret" python3 decrypt.py sdc3_root.btrfs.zst.enc | zstdcat | sudo btrfs receive /mnt/restore_root/
+"""
+import getpass
+import hashlib
+import os
+import struct
+import sys
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+
+def decrypt_stream(in_path: str, password: str, out_fh) -> None:
+    with open(in_path, "rb") as fin:
+        magic = fin.read(5)
+        if magic != b"CSIE1":
+            raise SystemExit(f"Invalid header in {in_path}: expected CSIE1")
+        salt = fin.read(16)
+        (chunk_size,) = struct.unpack(">I", fin.read(4))
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000, dklen=32)
+        aesgcm = AESGCM(key)
+        idx = 0
+        while True:
+            hdr = fin.read(4)
+            if len(hdr) < 4:
+                raise SystemExit("Unexpected EOF: encrypted file is truncated!")
+            (ct_len,) = struct.unpack(">I", hdr)
+            if ct_len == 0:
+                break
+            nonce = fin.read(12)
+            ct = fin.read(ct_len)
+            if len(nonce) != 12 or len(ct) != ct_len:
+                raise SystemExit("Unexpected EOF while reading encrypted chunk!")
+            pt = aesgcm.decrypt(nonce, ct, idx.to_bytes(8, "big"))
+            out_fh.write(pt)
+            idx += 1
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        print("Usage: python3 decrypt.py <encrypted_file.enc> [output_file]", file=sys.stderr)
+        raise SystemExit(2)
+    in_path = sys.argv[1]
+    out_path = sys.argv[2] if len(sys.argv) >= 3 else None
+    pw = os.getenv("CSI_BACKUP_PASSWORD") or getpass.getpass("Enter CSI CloudSync backup password: ")
+    if out_path:
+        with open(out_path, "wb") as fout:
+            decrypt_stream(in_path, pw, fout)
+    else:
+        decrypt_stream(in_path, pw, sys.stdout.buffer)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _seal_schedule_secret(raw: str) -> str:
+    if not raw:
+        return ""
+    import base64
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = hashlib.sha256(f"csi-sysbackup:{SESSION_SECRET}".encode("utf-8")).digest()
+    nonce = os.urandom(12)
+    ct = AESGCM(key).encrypt(nonce, raw.encode("utf-8"), b"sysbackup-sched")
+    return "enc1:" + base64.b64encode(nonce + ct).decode("ascii")
+
+
+def _unseal_schedule_secret(blob: str) -> str:
+    if not blob:
+        return ""
+    if not blob.startswith("enc1:"):
+        return blob
+    import base64
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    raw = base64.b64decode(blob[5:])
+    key = hashlib.sha256(f"csi-sysbackup:{SESSION_SECRET}".encode("utf-8")).digest()
+    return AESGCM(key).decrypt(raw[:12], raw[12:], b"sysbackup-sched").decode("utf-8")
+
+
+def _compute_next_sysbackup_run(schedule: str, run_time: str = "02:00", run_dow: int = 6, run_dom: int = 1, now_dt: datetime | None = None) -> str:
+    now = now_dt or datetime.now()
+    try:
+        hh, mm = [int(x) for x in (run_time or "02:00").split(":", 1)]
+        hh = max(0, min(23, hh))
+        mm = max(0, min(59, mm))
+    except Exception:
+        hh, mm = 2, 0
+
+    if schedule == "every_6h":
+        nxt = now + timedelta(hours=6)
+    elif schedule == "every_12h":
+        nxt = now + timedelta(hours=12)
+    elif schedule == "weekly":
+        days_ahead = (int(run_dow) - now.weekday()) % 7
+        cand = now.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(days=days_ahead)
+        if cand <= now:
+            cand += timedelta(days=7)
+        nxt = cand
+    elif schedule == "monthly":
+        dom = max(1, min(28, int(run_dom or 1)))
+        cand = now.replace(day=dom, hour=hh, minute=mm, second=0, microsecond=0)
+        if cand <= now:
+            y, m = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+            cand = cand.replace(year=y, month=m, day=dom)
+        nxt = cand
+    else:  # daily
+        cand = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if cand <= now:
+            cand += timedelta(days=1)
+        nxt = cand
+    return nxt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+class _StreamingAesGcmWriter:
+    """Streaming AES-256-GCM authenticated chunked writer (CSIE1 format)."""
+
+    def __init__(self, out_file: Path, password: str, chunk_size: int = CSIE_CHUNK_SIZE) -> None:
+        import struct
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        self._struct = struct
+        self._chunk_size = chunk_size
+        self._buf = bytearray()
+        self._idx = 0
+        self._salt = os.urandom(16)
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), self._salt, 200_000, dklen=32)
+        self._aesgcm = AESGCM(key)
+        self._fh = open(out_file, "wb")
+        self._fh.write(CSIE_MAGIC + self._salt + struct.pack(">I", chunk_size))
+        self.bytes_written = 25
+
+    def write(self, data: bytes) -> None:
+        self._buf.extend(data)
+        while len(self._buf) >= self._chunk_size:
+            plain = bytes(self._buf[:self._chunk_size])
+            del self._buf[:self._chunk_size]
+            self._flush_chunk(plain)
+
+    def _flush_chunk(self, plain: bytes) -> None:
+        nonce = os.urandom(12)
+        ct = self._aesgcm.encrypt(nonce, plain, self._idx.to_bytes(8, "big"))
+        frame = self._struct.pack(">I", len(ct)) + nonce + ct
+        self._fh.write(frame)
+        self.bytes_written += len(frame)
+        self._idx += 1
+
+    def close(self) -> None:
+        try:
+            if self._buf:
+                self._flush_chunk(bytes(self._buf))
+                self._buf.clear()
+            eof = self._struct.pack(">I", 0)
+            self._fh.write(eof)
+            self.bytes_written += len(eof)
+        finally:
+            self._fh.close()
 
 
 def _detect_imaging_tools() -> dict[str, bool]:
@@ -3077,12 +3297,88 @@ async def _stream_cmd_to_file(
     compression: str,
     expected_bytes: int = 0,
     step_label: str = "",
+    encrypt_password: str = "",
 ) -> int:
     comp_cmd, _ = _compress_pipeline_cmd(compression)
     out_file.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
 
-    if comp_cmd:
+    if comp_cmd and encrypt_password:
+        # Pipeline: src_cmd -> comp_cmd -> streaming AES-256-GCM writer
+        p1 = await asyncio.create_subprocess_exec(*src_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        p2 = await asyncio.create_subprocess_exec(*comp_cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _SYS_BACKUP_PROCS[job_id] = [p1, p2]
+        writer = _StreamingAesGcmWriter(out_file, encrypt_password)
+
+        async def _feed_comp() -> None:
+            total_in = 0
+            assert p1.stdout is not None and p2.stdin is not None
+            try:
+                while True:
+                    if job.get("cancel_requested"):
+                        raise asyncio.CancelledError()
+                    chunk = await p1.stdout.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    p2.stdin.write(chunk)
+                    await p2.stdin.drain()
+                    total_in += len(chunk)
+                    elapsed = max(0.2, time.monotonic() - started)
+                    job["current_bytes_in"] = total_in
+                    job["current_bytes_out"] = writer.bytes_written
+                    job["speed_mbps"] = round((total_in / (1024 * 1024)) / elapsed, 1)
+                    if expected_bytes > 0:
+                        job["step_pct"] = min(99, int((total_in / expected_bytes) * 100))
+            finally:
+                try:
+                    p2.stdin.close()
+                except Exception:
+                    pass
+
+        async def _encrypt_out() -> None:
+            assert p2.stdout is not None
+            while True:
+                if job.get("cancel_requested"):
+                    raise asyncio.CancelledError()
+                chunk = await p2.stdout.read(1024 * 1024)
+                if not chunk:
+                    break
+                writer.write(chunk)
+                job["current_bytes_out"] = writer.bytes_written
+
+        try:
+            await asyncio.gather(_feed_comp(), _encrypt_out())
+            rc1 = await p1.wait()
+            rc2 = await p2.wait()
+            err1 = (await p1.stderr.read()).decode(errors="ignore").strip() if p1.stderr else ""
+            err2 = (await p2.stderr.read()).decode(errors="ignore").strip() if p2.stderr else ""
+            writer.close()
+        except asyncio.CancelledError:
+            for p in (p1, p2):
+                try:
+                    p.terminate()
+                except Exception:
+                    pass
+            try:
+                writer.close()
+            except Exception:
+                pass
+            raise
+        except Exception:
+            try:
+                writer.close()
+            except Exception:
+                pass
+            raise
+        finally:
+            _SYS_BACKUP_PROCS.pop(job_id, None)
+
+        if rc1 != 0 and not (src_cmd[0] == "tar" and rc1 == 1):
+            raise RuntimeError(f"{step_label} source command failed (rc={rc1}): {err1[:400]}")
+        if rc2 != 0:
+            raise RuntimeError(f"{step_label} compressor failed (rc={rc2}): {err2[:400]}")
+
+    elif comp_cmd:
         p1 = await asyncio.create_subprocess_exec(
             *src_cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -3144,6 +3440,42 @@ async def _stream_cmd_to_file(
             raise RuntimeError(f"{step_label} source command failed (rc={rc1}): {err1[:400]}")
         if rc2 != 0:
             raise RuntimeError(f"{step_label} compressor failed (rc={rc2}): {err2[:400]}")
+
+    elif encrypt_password:
+        p1 = await asyncio.create_subprocess_exec(*src_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _SYS_BACKUP_PROCS[job_id] = [p1]
+        writer = _StreamingAesGcmWriter(out_file, encrypt_password)
+        total_in = 0
+        assert p1.stdout is not None
+        try:
+            while True:
+                if job.get("cancel_requested"):
+                    p1.terminate()
+                    raise asyncio.CancelledError()
+                chunk = await p1.stdout.read(1024 * 1024)
+                if not chunk:
+                    break
+                writer.write(chunk)
+                total_in += len(chunk)
+                elapsed = max(0.2, time.monotonic() - started)
+                job["current_bytes_in"] = total_in
+                job["current_bytes_out"] = writer.bytes_written
+                job["speed_mbps"] = round((total_in / (1024 * 1024)) / elapsed, 1)
+                if expected_bytes > 0:
+                    job["step_pct"] = min(99, int((total_in / expected_bytes) * 100))
+            rc1 = await p1.wait()
+            err1 = (await p1.stderr.read()).decode(errors="ignore").strip() if p1.stderr else ""
+            writer.close()
+        except Exception:
+            try:
+                writer.close()
+            except Exception:
+                pass
+            raise
+        finally:
+            _SYS_BACKUP_PROCS.pop(job_id, None)
+        if rc1 != 0 and not (src_cmd[0] == "tar" and rc1 == 1):
+            raise RuntimeError(f"{step_label} failed (rc={rc1}): {err1[:400]}")
     else:
         with open(out_file, "wb") as fout:
             p1 = await asyncio.create_subprocess_exec(
@@ -3181,25 +3513,49 @@ async def _stream_cmd_to_file(
 def _build_restore_guide(manifest: dict[str, Any]) -> tuple[str, str]:
     disk = manifest.get("disk_path", "/dev/sdX")
     comp = manifest.get("compression", "zstd")
+    encrypted = bool(manifest.get("encrypted"))
+    btype = manifest.get("actual_backup_type") or manifest.get("backup_type") or "full"
+    parent_bk = manifest.get("parent_backup") or ""
     decomp = "zstdcat" if comp == "zstd" else ("gzip -dc" if comp == "gzip" else "cat")
+
+    def _stream_expr(fname: str) -> str:
+        if encrypted:
+            return f'python3 decrypt.py "{fname}" | {decomp}'
+        return f'{decomp} "{fname}"'
+
     lines = [
-        f"CSI CloudSync Bare-Metal System & Partition Restore Guide",
-        f"=========================================================",
+        "CSI CloudSync Bare-Metal System & Partition Restore Guide",
+        "=========================================================",
         f"Backup Name : {manifest.get('backup_name')}",
         f"Created At  : {manifest.get('created_at')}",
         f"Source Host : {manifest.get('hostname')}",
         f"Source Disk : {disk} ({manifest.get('disk_model')})",
         f"Backup Mode : {manifest.get('mode')} ({manifest.get('engine')} / {comp})",
+        f"Backup Type : {btype.upper()}" + (f" (parent: {parent_bk})" if parent_bk else ""),
+        f"Encryption  : {'AES-256-GCM (Password required — use included decrypt.py)' if encrypted else 'None'}",
         "",
         "IMPORTANT: Run bare-metal OS restore from a Linux Mint / Ubuntu Live USB!",
+    ]
+    if encrypted:
+        lines.extend([
+            "NOTE (Encrypted Backup): Set password once before running restore commands:",
+            '   export CSI_BACKUP_PASSWORD="your-backup-password"',
+        ])
+    if btype == "incremental" and parent_bk:
+        lines.extend([
+            "",
+            f"NOTE (Incremental Backup): First restore the FULL base backup & any earlier incrementals in order,",
+            f"ending with parent '{parent_bk}', THEN apply this incremental backup on top!",
+        ])
+    lines.extend([
         "",
-        "1. Restore GPT/MBR Partition Table onto target disk (replace TARGET_DISK if different):",
+        "1. Restore GPT/MBR Partition Table onto target disk (only for fresh/full restore):",
         f"   sudo sfdisk {disk} < partition-table.sfdisk",
         f"   # (For GPT disks you can also use: sudo sgdisk --load-backup=partition-table.sgdisk.bin {disk})",
         f"   sudo partprobe {disk}",
         "",
         "2. Restore Backed-Up Partitions:",
-    ]
+    ])
     sh_lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
@@ -3219,20 +3575,24 @@ def _build_restore_guide(manifest: dict[str, Any]) -> tuple[str, str]:
         kind = art.get("kind", "")
         part = art.get("partition", "")
         subvol = art.get("subvol", "")
+        stream_cmd = _stream_expr(fname)
         if kind == "raw_img":
             lines.append(f"   # Restore {part} ({art.get('role')}):")
-            lines.append(f"   {decomp} \"{fname}\" | sudo dd of={part} bs=4M status=progress conv=fsync")
-            sh_lines.append(f'{decomp} "${{BACKUP_DIR}}/{fname}" | dd of="{part}" bs=4M status=progress conv=fsync')
+            lines.append(f"   {stream_cmd} | sudo dd of={part} bs=4M status=progress conv=fsync")
+            if not encrypted:
+                sh_lines.append(f'{decomp} "${{BACKUP_DIR}}/{fname}" | dd of="{part}" bs=4M status=progress conv=fsync')
         elif kind == "btrfs_send":
-            lines.append(f"   # Restore Btrfs subvolume {subvol or '/'} onto formatted {part}:")
-            lines.append(f"   sudo mkfs.btrfs -f {part}   # only once before first subvolume")
+            inc_tag = " [INCREMENTAL]" if art.get("incremental") else " [FULL BASE]"
+            lines.append(f"   # Restore Btrfs subvolume {subvol or '/'}{inc_tag} onto {part}:")
+            if not art.get("incremental"):
+                lines.append(f"   sudo mkfs.btrfs -f {part}   # only once before first subvolume")
             lines.append(f"   sudo mount {part} /mnt/restore_root")
-            lines.append(f"   {decomp} \"{fname}\" | sudo btrfs receive /mnt/restore_root/")
-            lines.append(f"   # Rename received RO snapshot to writable {subvol or '@'} via: sudo btrfs subvolume snapshot /mnt/restore_root/<snap> /mnt/restore_root/{subvol or '@'}")
+            lines.append(f"   {stream_cmd} | sudo btrfs receive /mnt/restore_root/")
+            lines.append(f"   # After receiving latest snapshot, make writable {subvol or '@'}: sudo btrfs subvolume snapshot /mnt/restore_root/<latest_snap> /mnt/restore_root/{subvol or '@'}")
         elif kind == "tar_archive":
             lines.append(f"   # Restore {part} ({art.get('mountpoint')}):")
             lines.append(f"   sudo mount {part} /mnt/restore_part")
-            lines.append(f"   {decomp} \"{fname}\" | sudo tar --xattrs --acls --numeric-owner -xf - -C /mnt/restore_part")
+            lines.append(f"   {stream_cmd} | sudo tar --listed-incremental=/dev/null --xattrs --acls --numeric-owner -xf - -C /mnt/restore_part")
     lines.extend([
         "",
         "3. Verify Checksums before restoring:",
@@ -3240,8 +3600,46 @@ def _build_restore_guide(manifest: dict[str, Any]) -> tuple[str, str]:
         "",
         "4. Reboot (if GRUB needs re-registering in UEFI NVRAM, boot Live USB and run grub-install).",
     ])
-    sh_lines.append('echo "Restore steps finished. Check RESTORE-README.txt for Btrfs/GRUB finalization."')
+    sh_lines.append('echo "Restore steps finished. Check RESTORE-README.txt for Btrfs/Encrypted/GRUB finalization."')
     return ("\n".join(lines) + "\n", "\n".join(sh_lines) + "\n")
+
+
+def _prune_old_system_backups(dest_root: Path, chain_key: str, keep_last: int, log_fn) -> None:
+    if keep_last <= 0 or not dest_root.is_dir():
+        return
+    entries: list[tuple[str, Path, dict[str, Any]]] = []
+    for ch in dest_root.iterdir():
+        mf = ch / "backup-manifest.json"
+        if not mf.is_file():
+            continue
+        try:
+            data = json.loads(mf.read_text(encoding="utf-8"))
+            if data.get("chain_key") == chain_key:
+                entries.append((str(data.get("created_at") or ""), ch, data))
+        except Exception:
+            pass
+    entries.sort(key=lambda x: x[0], reverse=True)
+    if len(entries) <= keep_last:
+        return
+    kept = entries[:keep_last]
+    # Protect any full base backup still referenced as an ancestor by a kept incremental
+    needed_names = {d.get("backup_name") for _, _, d in kept}
+    by_name = {d.get("backup_name"): d for _, _, d in entries}
+    frontier = list(needed_names)
+    while frontier:
+        cur = frontier.pop()
+        parent = (by_name.get(cur) or {}).get("parent_backup")
+        if parent and parent not in needed_names:
+            needed_names.add(parent)
+            frontier.append(parent)
+    for _, path, data in entries[keep_last:]:
+        if data.get("backup_name") in needed_names:
+            continue
+        try:
+            shutil.rmtree(path)
+            log_fn(f"Retention pruned old backup: {path.name}")
+        except OSError:
+            pass
 
 
 async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, disk: dict[str, Any], selected_parts: list[dict[str, Any]]) -> None:
@@ -3255,12 +3653,37 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
             del log[:-250]
 
     backup_dir = Path(job["backup_dir"])
+    dest_root = Path(job["dest_dir"])
     temp_snaps: list[Path] = []
     artifacts: list[dict[str, Any]] = []
+    enc_pw = (req.encrypt_password or "").strip()
+    enc_ext = ".enc" if enc_pw else ""
+    chain_key = re.sub(r"[^A-Za-z0-9_-]+", "_", (req.chain_key or f"{disk['name']}_{req.mode}")).strip("_") or "sys"
+    any_incremental = False
+    parent_backup_name = ""
+
+    # Locate latest previous backup in the same chain (for incremental parent tracking)
+    if req.backup_type == "incremental" and dest_root.is_dir():
+        prev_candidates: list[tuple[str, str]] = []
+        for ch in dest_root.iterdir():
+            mf = ch / "backup-manifest.json"
+            if mf.is_file():
+                try:
+                    d = json.loads(mf.read_text(encoding="utf-8"))
+                    if d.get("chain_key") == chain_key and d.get("backup_name") != job["backup_name"]:
+                        prev_candidates.append((str(d.get("created_at") or ""), str(d.get("backup_name") or "")))
+                except Exception:
+                    pass
+        if prev_candidates:
+            prev_candidates.sort(key=lambda x: x[0], reverse=True)
+            parent_backup_name = prev_candidates[0][1]
 
     try:
         backup_dir.mkdir(parents=True, exist_ok=True)
-        _log(f"Starting {req.mode.upper()} backup of {disk['path']} ({disk['model']}) -> {backup_dir}")
+        _log(
+            f"Starting {req.mode.upper()} ({req.backup_type.upper()}"
+            f"{' + AES-256-GCM ENCRYPTED' if enc_pw else ''}) backup of {disk['path']} ({disk['model']}) -> {backup_dir}"
+        )
 
         if IS_WINDOWS:
             job["current_step"] = "Running Windows System Image Backup (wbadmin)"
@@ -3289,7 +3712,7 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
 
         # Linux System / Disk / Partition Imaging
         _, comp_ext = _compress_pipeline_cmd(req.compression)
-        total_steps = len(selected_parts) + 2  # metadata + partitions + checksums
+        total_steps = len(selected_parts) + 2
         done_steps = 0
 
         # Step 1: Save GPT / MBR Partition Table & Disk Layout
@@ -3308,6 +3731,11 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
             if p_sg.returncode == 0:
                 _log("Saved GPT binary header (partition-table.sgdisk.bin)")
         subprocess.run(["dd", f"if={disk['path']}", f"of={backup_dir / 'mbr-gpt-header.bin'}", "bs=1M", "count=1", "status=none"], capture_output=True, timeout=20)
+        if enc_pw:
+            dec_path = backup_dir / "decrypt.py"
+            dec_path.write_text(DECRYPT_PY_SCRIPT, encoding="utf-8")
+            dec_path.chmod(0o755)
+            _log("AES-256-GCM encryption enabled — wrote helper decrypt.py into backup folder")
         done_steps += 1
         job["overall_pct"] = int((done_steps / total_steps) * 100)
 
@@ -3327,11 +3755,11 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
             job["current_bytes_in"] = 0
             job["current_bytes_out"] = 0
 
-            # EFI / VFAT or explicit raw mode -> exact block-level compressed image
+            # EFI / VFAT or explicit raw mode -> exact block-level compressed (+ optional AES-256-GCM) image
             if req.engine == "raw" or p_role == "efi" or p_fs in ("vfat", "fat32", "fat16") or not p_mounts:
-                out_name = f"{p_name}_{p_role}.img{comp_ext}"
+                out_name = f"{p_name}_{p_role}.img{comp_ext}{enc_ext}"
                 out_path = backup_dir / out_name
-                job["current_step"] = f"[{idx}/{len(selected_parts)}] Imaging {p_path} ({p_role.upper()} — Raw Block)"
+                job["current_step"] = f"[{idx}/{len(selected_parts)}] Imaging {p_path} ({p_role.upper()} — Raw Block{' 🔒' if enc_pw else ''})"
                 _log(f"Imaging {p_path} ({p_role}, {p_fs or 'raw'}) -> {out_name}")
                 written = await _stream_cmd_to_file(
                     job,
@@ -3341,6 +3769,7 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                     req.compression,
                     expected_bytes=p_size,
                     step_label=p_path,
+                    encrypt_password=enc_pw,
                 )
                 artifacts.append({
                     "file": out_name,
@@ -3348,13 +3777,13 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                     "partition": p_path,
                     "role": p_role,
                     "fstype": p_fs,
+                    "encrypted": bool(enc_pw),
+                    "incremental": False,
                     "size_bytes": written,
                 })
-                _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB compressed)")
+                _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB)")
 
             elif p_fs == "btrfs" and shutil.which("btrfs"):
-                # Crash-consistent live Btrfs read-only snapshot(s) + btrfs send
-                # Deduplicate mountpoints that share the same subvolume; capture "/" and "/home" if both on this partition
                 target_mounts: list[tuple[str, str]] = []
                 if "/" in p_mounts:
                     target_mounts.append(("/", "root"))
@@ -3366,27 +3795,45 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                 for mp, label in target_mounts:
                     if job.get("cancel_requested"):
                         raise asyncio.CancelledError()
-                    snap_dir = Path(mp) / f".csi-sysbackup-ro-{job_id}-{label}"
-                    job["current_step"] = f"[{idx}/{len(selected_parts)}] Live Btrfs Snapshot {p_path} ({mp})"
-                    _log(f"Creating atomic read-only Btrfs snapshot of {mp} -> {snap_dir}")
-                    p_snap = subprocess.run(["btrfs", "subvolume", "snapshot", "-r", mp, str(snap_dir)], capture_output=True, text=True, timeout=30)
+                    base_root = Path(mp) / ".csi-sysbackup-base"
+                    base_root.mkdir(parents=True, exist_ok=True)
+                    parent_snap = base_root / f"{chain_key}_{label}"
+                    new_snap = base_root / f"{chain_key}_{label}_new_{job_id}"
+
+                    use_incr = (req.backup_type == "incremental" and parent_snap.exists())
+                    job["current_step"] = (
+                        f"[{idx}/{len(selected_parts)}] Live Btrfs {'Incremental' if use_incr else 'Full Base'} "
+                        f"{p_path} ({mp}){' 🔒' if enc_pw else ''}"
+                    )
+                    _log(f"Creating atomic read-only Btrfs snapshot of {mp} -> {new_snap}")
+                    p_snap = subprocess.run(["btrfs", "subvolume", "snapshot", "-r", mp, str(new_snap)], capture_output=True, text=True, timeout=30)
                     if p_snap.returncode != 0:
                         raise RuntimeError(f"btrfs snapshot failed for {mp}: {p_snap.stderr.strip()}")
-                    temp_snaps.append(snap_dir)
-                    # Flush snapshot metadata to disk
+                    temp_snaps.append(new_snap)
                     subprocess.run(["sync"], timeout=15)
 
-                    out_name = f"{p_name}_{label}.btrfs{comp_ext}"
+                    if use_incr:
+                        send_cmd = ["btrfs", "send", "-q", "-p", str(parent_snap), str(new_snap)]
+                        out_name = f"{p_name}_{label}_incr.btrfs{comp_ext}{enc_ext}"
+                        _log(f"Streaming INCREMENTAL btrfs send -p {parent_snap.name} -> {out_name}")
+                        any_incremental = True
+                    else:
+                        if req.backup_type == "incremental":
+                            _log(f"No previous Btrfs parent snapshot for {mp} — creating initial FULL base (next run will be incremental)")
+                        send_cmd = ["btrfs", "send", "-q", str(new_snap)]
+                        out_name = f"{p_name}_{label}_full.btrfs{comp_ext}{enc_ext}"
+                        _log(f"Streaming FULL btrfs send ({mp}) -> {out_name}")
+
                     out_path = backup_dir / out_name
-                    _log(f"Streaming btrfs send ({mp}) -> {out_name}")
                     written = await _stream_cmd_to_file(
                         job,
                         job_id,
-                        ["btrfs", "send", "-q", str(snap_dir)],
+                        send_cmd,
                         out_path,
                         req.compression,
-                        expected_bytes=p_used or p_size,
+                        expected_bytes=0 if use_incr else (p_used or p_size),
                         step_label=f"btrfs send {mp}",
+                        encrypt_password=enc_pw,
                     )
                     artifacts.append({
                         "file": out_name,
@@ -3396,23 +3843,42 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                         "subvol": "@" if mp == "/" else ("@home" if mp == "/home" else label),
                         "role": p_role,
                         "fstype": p_fs,
+                        "encrypted": bool(enc_pw),
+                        "incremental": use_incr,
                         "size_bytes": written,
                     })
-                    _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB compressed)")
+                    _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB)")
 
-                    # Immediately release snapshot after streaming
-                    subprocess.run(["btrfs", "subvolume", "delete", str(snap_dir)], capture_output=True, text=True, timeout=30)
-                    if snap_dir in temp_snaps:
-                        temp_snaps.remove(snap_dir)
+                    # Rotate persistent RO parent snapshot for the next incremental backup
+                    if parent_snap.exists():
+                        subprocess.run(["btrfs", "subvolume", "delete", str(parent_snap)], capture_output=True, text=True, timeout=30)
+                    os.rename(str(new_snap), str(parent_snap))
+                    if new_snap in temp_snaps:
+                        temp_snaps.remove(new_snap)
+                    _log(f"Saved RO parent anchor {parent_snap.name} for fast future incrementals")
             else:
-                # Mounted ext4 / xfs / other Linux filesystem -> ACL/xattr-preserving filesystem archive
+                # Mounted ext4 / xfs / other Linux filesystem -> GNU tar (supports level-0/level-1 incremental via .snar!)
                 mp = "/" if "/" in p_mounts else p_mounts[0]
-                out_name = f"{p_name}_{p_role}.tar{comp_ext}"
+                snar_dir = dest_root / ".csi-snar"
+                snar_dir.mkdir(parents=True, exist_ok=True)
+                snar_file = snar_dir / f"{chain_key}_{p_name}.snar"
+                snar_work = snar_dir / f"{chain_key}_{p_name}_{job_id}.snar"
+
+                use_incr = (req.backup_type == "incremental" and snar_file.is_file())
+                if use_incr:
+                    shutil.copy2(snar_file, snar_work)
+                    any_incremental = True
+                elif snar_work.exists():
+                    snar_work.unlink()
+
+                tag_sfx = "incr" if use_incr else "full"
+                out_name = f"{p_name}_{p_role}_{tag_sfx}.tar{comp_ext}{enc_ext}"
                 out_path = backup_dir / out_name
-                job["current_step"] = f"[{idx}/{len(selected_parts)}] Archiving {p_path} ({mp})"
-                _log(f"Creating live filesystem archive of {p_path} ({mp}) -> {out_name}")
+                job["current_step"] = f"[{idx}/{len(selected_parts)}] Archiving {p_path} ({mp} — {tag_sfx.upper()}{' 🔒' if enc_pw else ''})"
+                _log(f"Creating {tag_sfx.upper()} archive of {p_path} ({mp}) -> {out_name}")
                 tar_cmd = [
                     "tar",
+                    f"--listed-incremental={snar_work}",
                     "--one-file-system",
                     "--acls",
                     "--xattrs",
@@ -3438,9 +3904,12 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                     tar_cmd,
                     out_path,
                     req.compression,
-                    expected_bytes=p_used or p_size,
+                    expected_bytes=0 if use_incr else (p_used or p_size),
                     step_label=f"tar {mp}",
+                    encrypt_password=enc_pw,
                 )
+                if snar_work.is_file():
+                    shutil.move(str(snar_work), str(snar_file))
                 artifacts.append({
                     "file": out_name,
                     "kind": "tar_archive",
@@ -3448,16 +3917,19 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                     "mountpoint": mp,
                     "role": p_role,
                     "fstype": p_fs,
+                    "encrypted": bool(enc_pw),
+                    "incremental": use_incr,
                     "size_bytes": written,
                 })
-                _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB compressed)")
+                _log(f"Completed {out_name} ({round(written / (1024 * 1024), 1)} MB)")
 
             done_steps += 1
             job["overall_pct"] = int((done_steps / total_steps) * 100)
 
-        # Step 3: Checksums + Restore Guide + Manifest
+        # Step 3: Checksums + Restore Guide + Manifest + Retention
         job["current_step"] = "Generating SHA-256 checksums & restore script"
         total_out = sum(int(a.get("size_bytes") or 0) for a in artifacts)
+        actual_type = "incremental" if any_incremental else "full"
         manifest = {
             "backup_name": job["backup_name"],
             "created_at": job["started_at"],
@@ -3467,6 +3939,13 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
             "mode": req.mode,
             "engine": req.engine,
             "compression": req.compression,
+            "backup_type": req.backup_type,
+            "actual_backup_type": actual_type,
+            "encrypted": bool(enc_pw),
+            "encryption_cipher": "AES-256-GCM (PBKDF2-HMAC-SHA256)" if enc_pw else "",
+            "chain_key": chain_key,
+            "parent_backup": parent_backup_name if any_incremental else "",
+            "schedule_id": req.schedule_id or "",
             "disk_path": disk["path"],
             "disk_model": disk["model"],
             "disk_pttype": disk.get("pttype", ""),
@@ -3499,18 +3978,31 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
             _log("Saved SHA256SUMS.txt")
 
         (backup_dir / "backup-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+        if req.keep_last > 0:
+            _prune_old_system_backups(dest_root, chain_key, req.keep_last, _log)
+
         job["artifacts"] = artifacts
         job["total_size_bytes"] = total_out
+        job["actual_backup_type"] = actual_type
+        job["encrypted"] = bool(enc_pw)
         job["overall_pct"] = 100
-        job["current_step"] = "Backup completed successfully"
+        job["current_step"] = f"Completed ({actual_type.upper()}{' + AES-256' if enc_pw else ''})"
         job["status"] = "completed"
         job["finished_at"] = _utc_now()
-        _log(f"ALL DONE! Total backup size: {round(total_out / (1024 * 1024), 1)} MB saved in {backup_dir}")
+        _log(f"ALL DONE! {actual_type.upper()} backup size: {round(total_out / (1024 * 1024), 1)} MB saved in {backup_dir}")
+
+        if req.schedule_id:
+            with _db() as conn:
+                conn.execute(
+                    "UPDATE system_backup_schedules SET last_run_at = ?, last_status = ?, last_backup_name = ? WHERE id = ?",
+                    (_utc_now(), f"success ({actual_type})", job["backup_name"], req.schedule_id),
+                )
         try:
             await _send_backup_alert(
                 f"System Backup ({job['backup_name']})",
                 "success",
-                f"Backed up {len(selected_parts)} partition(s) from {disk['path']} ({round(total_out / (1024**3), 2)} GB) -> {backup_dir}",
+                f"{actual_type.upper()}{' Encrypted' if enc_pw else ''} backup of {disk['path']} ({round(total_out / (1024**3), 2)} GB) -> {backup_dir}",
             )
         except Exception:
             pass
@@ -3526,6 +4018,12 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
         job["current_step"] = f"Failed: {exc}"
         job["finished_at"] = _utc_now()
         _log(f"ERROR: {exc}")
+        if req.schedule_id:
+            with _db() as conn:
+                conn.execute(
+                    "UPDATE system_backup_schedules SET last_run_at = ?, last_status = ? WHERE id = ?",
+                    (_utc_now(), f"failed: {str(exc)[:120]}", req.schedule_id),
+                )
         try:
             await _send_backup_alert(f"System Backup ({job['backup_name']})", "failed", str(exc))
         except Exception:
@@ -3539,17 +4037,7 @@ async def _run_system_backup_job(job_id: str, req: SystemBackupStartRequest, dis
                 pass
 
 
-@app.get("/api/system-backup/disks", dependencies=[Depends(require_auth)])
-async def system_backup_disks() -> dict[str, Any]:
-    try:
-        data = await asyncio.to_thread(_discover_system_disks)
-        return {"status": "ok", **data}
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Disk discovery failed: {exc}")
-
-
-@app.post("/api/system-backup/start", dependencies=[Depends(require_auth)])
-async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
+async def _launch_system_backup(req: SystemBackupStartRequest) -> dict[str, Any]:
     info = await asyncio.to_thread(_discover_system_disks)
     if not info.get("is_privileged"):
         raise HTTPException(
@@ -3580,7 +4068,6 @@ async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Please select at least one partition to back up.")
 
     dest_root = Path(req.dest_dir).expanduser().resolve()
-    # Prevent saving a disk image onto a partition that is currently being backed up
     try:
         dest_root.mkdir(parents=True, exist_ok=True)
         dest_dev = os.stat(dest_root).st_dev
@@ -3590,21 +4077,20 @@ async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
                     if os.stat(mp).st_dev == dest_dev:
                         raise HTTPException(
                             status_code=400,
-                            detail=f"Destination '{dest_root}' is on the same partition ({p['path']} mounted at {mp}) being backed up. Please choose a different drive (e.g. /mnt/480 or external USB/NAS).",
+                            detail=f"Destination '{dest_root}' is on the same partition ({p['path']} mounted at {mp}) being backed up. Please choose a different drive.",
                         )
     except HTTPException:
         raise
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"Cannot access destination directory '{req.dest_dir}': {exc}")
 
-    # Only allow 1 active imaging job at a time to protect disk I/O
     running = [j for j in _SYS_BACKUP_JOBS.values() if j.get("status") == "running"]
     if running:
         raise HTTPException(status_code=409, detail=f"System backup '{running[0]['backup_name']}' is already running.")
 
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     safe_host = re.sub(r"[^A-Za-z0-9._-]+", "-", socket.gethostname()).strip("-") or "system"
-    raw_name = (req.backup_name or f"{safe_host}_{req.mode}_{stamp}").strip()
+    raw_name = (req.backup_name or f"{safe_host}_{req.mode}_{req.backup_type}_{stamp}").strip()
     backup_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("_") or f"sysbackup_{stamp}"
     backup_dir = dest_root / backup_name
 
@@ -3617,6 +4103,9 @@ async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
         "mode": req.mode,
         "engine": req.engine,
         "compression": req.compression,
+        "backup_type": req.backup_type,
+        "actual_backup_type": req.backup_type,
+        "encrypted": bool((req.encrypt_password or "").strip()),
         "disk_path": disk["path"],
         "disk_model": disk["model"],
         "partitions": [p["path"] for p in selected],
@@ -3637,7 +4126,180 @@ async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
     }
     _set_setting("sysbackup_last_dest", str(dest_root))
     asyncio.create_task(_run_system_backup_job(job_id, req, disk, selected))
-    return {"status": "ok", "job": _SYS_BACKUP_JOBS[job_id]}
+    return _SYS_BACKUP_JOBS[job_id]
+
+
+async def _sys_backup_scheduler_loop() -> None:
+    while True:
+        try:
+            await asyncio.sleep(30)
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with _db() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM system_backup_schedules WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?",
+                    (now_str,),
+                ).fetchall()
+            for r in rows:
+                s = dict(r)
+                next_run = _compute_next_sysbackup_run(s["schedule"], s["run_time"], s["run_dow"], s["run_dom"])
+                with _db() as conn:
+                    conn.execute("UPDATE system_backup_schedules SET next_run_at = ? WHERE id = ?", (next_run, s["id"]))
+                try:
+                    parts = json.loads(s.get("partitions_json") or "[]")
+                except Exception:
+                    parts = []
+                try:
+                    pw = _unseal_schedule_secret(s.get("encrypt_secret") or "")
+                except Exception:
+                    pw = ""
+                req = SystemBackupStartRequest(
+                    mode=s["mode"],
+                    disk_path=s["disk_path"],
+                    partitions=parts,
+                    dest_dir=s["dest_dir"],
+                    backup_name=f"{re.sub(r'[^A-Za-z0-9._-]+', '_', s['name'])}_{datetime.now().strftime('%Y-%m-%d_%H%M')}",
+                    engine=s["engine"],
+                    compression=s["compression"],
+                    backup_type=s["backup_type"],
+                    encrypt_password=pw,
+                    keep_last=int(s.get("keep_last") or 0),
+                    chain_key=s["id"],
+                    schedule_id=s["id"],
+                    include_swap=bool(s.get("include_swap")),
+                    verify_checksum=bool(s.get("verify_checksum", 1)),
+                )
+                try:
+                    await _launch_system_backup(req)
+                except Exception as exc:
+                    with _db() as conn:
+                        conn.execute(
+                            "UPDATE system_backup_schedules SET last_run_at = ?, last_status = ? WHERE id = ?",
+                            (_utc_now(), f"skipped/error: {str(exc)[:120]}", s["id"]),
+                        )
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(15)
+
+
+@app.get("/api/system-backup/disks", dependencies=[Depends(require_auth)])
+async def system_backup_disks() -> dict[str, Any]:
+    try:
+        data = await asyncio.to_thread(_discover_system_disks)
+        return {"status": "ok", **data}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Disk discovery failed: {exc}")
+
+
+@app.post("/api/system-backup/start", dependencies=[Depends(require_auth)])
+async def system_backup_start(req: SystemBackupStartRequest) -> dict[str, Any]:
+    job = await _launch_system_backup(req)
+    return {"status": "ok", "job": job}
+
+
+@app.get("/api/system-backup/schedules", dependencies=[Depends(require_auth)])
+async def system_backup_schedules_list() -> dict[str, Any]:
+    with _db() as conn:
+        rows = conn.execute("SELECT * FROM system_backup_schedules ORDER BY created_at DESC").fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["encrypted"] = bool(d.pop("encrypt_secret", ""))
+        try:
+            d["partitions"] = json.loads(d.pop("partitions_json", "[]"))
+        except Exception:
+            d["partitions"] = []
+        out.append(d)
+    return {"status": "ok", "schedules": out}
+
+
+@app.post("/api/system-backup/schedules", dependencies=[Depends(require_auth)])
+async def system_backup_schedules_create(req: SystemBackupScheduleRequest) -> dict[str, Any]:
+    sid = f"syssched_{uuid.uuid4().hex[:8]}"
+    next_run = _compute_next_sysbackup_run(req.schedule, req.run_time, req.run_dow, req.run_dom)
+    sealed = _seal_schedule_secret(req.encrypt_password.strip()) if req.encrypt_password.strip() else ""
+    with _db() as conn:
+        conn.execute(
+            """
+            INSERT INTO system_backup_schedules (
+                id, name, enabled, mode, disk_path, partitions_json, dest_dir, engine, compression,
+                backup_type, encrypt_secret, schedule, run_time, run_dow, run_dom, keep_last,
+                include_swap, verify_checksum, next_run_at, created_at
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sid,
+                req.name.strip(),
+                req.mode,
+                req.disk_path,
+                json.dumps(req.partitions),
+                req.dest_dir.strip(),
+                req.engine,
+                req.compression,
+                req.backup_type,
+                sealed,
+                req.schedule,
+                req.run_time,
+                req.run_dow,
+                req.run_dom,
+                req.keep_last,
+                1 if req.include_swap else 0,
+                1 if req.verify_checksum else 0,
+                next_run,
+                _utc_now(),
+            ),
+        )
+    _set_setting("sysbackup_last_dest", req.dest_dir.strip())
+    return {"status": "ok", "id": sid, "next_run_at": next_run}
+
+
+@app.post("/api/system-backup/schedules/{schedule_id}/toggle", dependencies=[Depends(require_auth)])
+async def system_backup_schedule_toggle(schedule_id: str) -> dict[str, Any]:
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM system_backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Schedule not found")
+        s = dict(row)
+        new_en = 0 if s["enabled"] else 1
+        next_run = _compute_next_sysbackup_run(s["schedule"], s["run_time"], s["run_dow"], s["run_dom"]) if new_en else s["next_run_at"]
+        conn.execute("UPDATE system_backup_schedules SET enabled = ?, next_run_at = ? WHERE id = ?", (new_en, next_run, schedule_id))
+    return {"status": "ok", "id": schedule_id, "enabled": bool(new_en), "next_run_at": next_run}
+
+
+@app.post("/api/system-backup/schedules/{schedule_id}/run", dependencies=[Depends(require_auth)])
+async def system_backup_schedule_run_now(schedule_id: str) -> dict[str, Any]:
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM system_backup_schedules WHERE id = ?", (schedule_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    s = dict(row)
+    parts = json.loads(s.get("partitions_json") or "[]")
+    pw = _unseal_schedule_secret(s.get("encrypt_secret") or "") if s.get("encrypt_secret") else ""
+    req = SystemBackupStartRequest(
+        mode=s["mode"],
+        disk_path=s["disk_path"],
+        partitions=parts,
+        dest_dir=s["dest_dir"],
+        backup_name=f"{re.sub(r'[^A-Za-z0-9._-]+', '_', s['name'])}_{datetime.now().strftime('%Y-%m-%d_%H%M%S')}",
+        engine=s["engine"],
+        compression=s["compression"],
+        backup_type=s["backup_type"],
+        encrypt_password=pw,
+        keep_last=int(s.get("keep_last") or 0),
+        chain_key=s["id"],
+        schedule_id=s["id"],
+        include_swap=bool(s.get("include_swap")),
+        verify_checksum=bool(s.get("verify_checksum", 1)),
+    )
+    job = await _launch_system_backup(req)
+    return {"status": "ok", "job": job}
+
+
+@app.delete("/api/system-backup/schedules/{schedule_id}", dependencies=[Depends(require_auth)])
+async def system_backup_schedule_delete(schedule_id: str) -> dict[str, Any]:
+    with _db() as conn:
+        conn.execute("DELETE FROM system_backup_schedules WHERE id = ?", (schedule_id,))
+    return {"status": "ok", "id": schedule_id}
 
 
 @app.get("/api/system-backup/jobs", dependencies=[Depends(require_auth)])

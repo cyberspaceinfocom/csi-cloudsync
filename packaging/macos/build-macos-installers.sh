@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.12.0}"
+VERSION="${1:-1.13.0}"
 ARCH_LABEL="${2:-}"
 
 if [ -z "${ARCH_LABEL}" ]; then
