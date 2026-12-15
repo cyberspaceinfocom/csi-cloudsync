@@ -2,7 +2,7 @@
 set -euo pipefail
 
 APP_NAME="csi-cloudsync"
-VERSION="${1:-1.13.0}"
+VERSION="${1:-1.14.0}"
 RELEASE="${2:-1}"
 ARCH="x86_64"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

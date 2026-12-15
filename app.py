@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
-APP_VERSION = "1.13.0"
+APP_VERSION = "1.14.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -4361,6 +4361,762 @@ async def system_backup_list(dest_dir: str = "") -> dict[str, Any]:
             pass
     backups.sort(key=lambda b: b.get("created_at") or "", reverse=True)
     return {"status": "ok", "backups": backups[:30]}
+
+
+# ---------- Visual Bare-Metal System & Disk Restore + Verify Engine ----------
+
+class SystemBackupVerifyRequest(BaseModel):
+    backup_dir: str = Field(..., min_length=1, max_length=512)
+    encrypt_password: str = ""
+
+
+class SystemBackupRestorePreviewRequest(BaseModel):
+    backup_dir: str = Field(..., min_length=1, max_length=512)
+    target_disk: str = ""
+    encrypt_password: str = ""
+
+
+class SystemBackupRestoreStartRequest(BaseModel):
+    backup_dir: str = Field(..., min_length=1, max_length=512)
+    target_disk: str = Field(..., min_length=1, max_length=128)
+    confirm_disk: str = Field(..., min_length=1, max_length=128)
+    encrypt_password: str = ""
+    verify_checksum: bool = True
+    restore_partition_table: bool = True
+    reinstall_grub: bool = True
+
+
+def _map_partition_path(src_part: str, target_disk: str) -> str:
+    m = re.search(r"(\d+)$", src_part.strip())
+    if not m:
+        return target_disk
+    pnum = m.group(1)
+    if target_disk and target_disk[-1].isdigit():
+        return f"{target_disk}p{pnum}"
+    return f"{target_disk}{pnum}"
+
+
+def _verify_csie_password(enc_file: Path, password: str) -> tuple[bool, str]:
+    import struct
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    if not password:
+        return (False, "Backup is encrypted — please enter the AES-256-GCM decryption password.")
+    try:
+        with open(enc_file, "rb") as fin:
+            if fin.read(5) != CSIE_MAGIC:
+                return (False, f"Invalid encrypted header in {enc_file.name}")
+            salt = fin.read(16)
+            fin.read(4)
+            hdr = fin.read(4)
+            if len(hdr) < 4:
+                return (False, f"Truncated encrypted file: {enc_file.name}")
+            (ct_len,) = struct.unpack(">I", hdr)
+            if ct_len == 0:
+                return (True, "OK")
+            nonce = fin.read(12)
+            ct = fin.read(ct_len)
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000, dklen=32)
+        AESGCM(key).decrypt(nonce, ct, (0).to_bytes(8, "big"))
+        return (True, "OK")
+    except Exception:
+        return (False, "Incorrect decryption password (AES-256-GCM authentication failed).")
+
+
+def _resolve_restore_chain(backup_dir: Path) -> tuple[list[tuple[Path, dict[str, Any]]], str]:
+    mf_path = backup_dir / "backup-manifest.json"
+    if not mf_path.is_file():
+        raise ValueError(f"backup-manifest.json not found in '{backup_dir}'")
+
+    chain: list[tuple[Path, dict[str, Any]]] = []
+    visited: set[str] = set()
+    cur_dir = backup_dir.resolve()
+    missing_parent = ""
+
+    while True:
+        key = str(cur_dir)
+        if key in visited:
+            break
+        visited.add(key)
+        mf = cur_dir / "backup-manifest.json"
+        if not mf.is_file():
+            missing_parent = cur_dir.name
+            break
+        data = json.loads(mf.read_text(encoding="utf-8"))
+        chain.append((cur_dir, data))
+        parent_name = (data.get("parent_backup") or "").strip()
+        if not parent_name:
+            break
+        parent_dir = cur_dir.parent / parent_name
+        if not (parent_dir / "backup-manifest.json").is_file():
+            missing_parent = parent_name
+            break
+        cur_dir = parent_dir.resolve()
+
+    chain.reverse()  # Oldest FULL base first -> newest incremental last
+    return (chain, missing_parent)
+
+
+def _decompress_pipeline_cmd(compression: str) -> list[str] | None:
+    if compression == "zstd" and shutil.which("zstd"):
+        return ["zstd", "-d", "-q", "-c"]
+    if compression in ("gzip", "zstd"):
+        if shutil.which("pigz"):
+            return ["pigz", "-d", "-c"]
+        if shutil.which("gzip"):
+            return ["gzip", "-d", "-c"]
+    return None
+
+
+async def _stream_file_to_cmd(
+    job: dict[str, Any],
+    job_id: str,
+    src_file: Path,
+    dest_cmd: list[str],
+    compression: str,
+    encrypted: bool = False,
+    encrypt_password: str = "",
+    step_label: str = "",
+) -> int:
+    import struct
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    decomp_cmd = _decompress_pipeline_cmd(compression)
+    total_src = src_file.stat().st_size if src_file.exists() else 0
+    started = time.monotonic()
+
+    if decomp_cmd:
+        p_dec = await asyncio.create_subprocess_exec(*decomp_cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        p_dst = await asyncio.create_subprocess_exec(*dest_cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _SYS_BACKUP_PROCS[job_id] = [p_dec, p_dst]
+        first_stdin = p_dec.stdin
+    else:
+        p_dec = None
+        p_dst = await asyncio.create_subprocess_exec(*dest_cmd, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        _SYS_BACKUP_PROCS[job_id] = [p_dst]
+        first_stdin = p_dst.stdin
+
+    async def _feed_source() -> int:
+        read_bytes = 0
+        assert first_stdin is not None
+        try:
+            if encrypted:
+                with open(src_file, "rb") as fin:
+                    if fin.read(5) != CSIE_MAGIC:
+                        raise RuntimeError(f"Invalid CSIE1 header in {src_file.name}")
+                    salt = fin.read(16)
+                    fin.read(4)
+                    read_bytes += 25
+                    key = hashlib.pbkdf2_hmac("sha256", encrypt_password.encode("utf-8"), salt, 200_000, dklen=32)
+                    aesgcm = AESGCM(key)
+                    idx = 0
+                    while True:
+                        if job.get("cancel_requested"):
+                            raise asyncio.CancelledError()
+                        hdr = fin.read(4)
+                        if len(hdr) < 4:
+                            raise RuntimeError(f"Truncated encrypted stream in {src_file.name}")
+                        (ct_len,) = struct.unpack(">I", hdr)
+                        read_bytes += 4
+                        if ct_len == 0:
+                            break
+                        nonce = fin.read(12)
+                        ct = fin.read(ct_len)
+                        read_bytes += 12 + len(ct)
+                        pt = aesgcm.decrypt(nonce, ct, idx.to_bytes(8, "big"))
+                        first_stdin.write(pt)
+                        await first_stdin.drain()
+                        idx += 1
+                        elapsed = max(0.2, time.monotonic() - started)
+                        job["current_bytes_in"] = read_bytes
+                        job["current_bytes_out"] = read_bytes
+                        job["speed_mbps"] = round((read_bytes / (1024 * 1024)) / elapsed, 1)
+                        if total_src > 0:
+                            job["step_pct"] = min(99, int((read_bytes / total_src) * 100))
+            else:
+                with open(src_file, "rb") as fin:
+                    while True:
+                        if job.get("cancel_requested"):
+                            raise asyncio.CancelledError()
+                        chunk = fin.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        first_stdin.write(chunk)
+                        await first_stdin.drain()
+                        read_bytes += len(chunk)
+                        elapsed = max(0.2, time.monotonic() - started)
+                        job["current_bytes_in"] = read_bytes
+                        job["current_bytes_out"] = read_bytes
+                        job["speed_mbps"] = round((read_bytes / (1024 * 1024)) / elapsed, 1)
+                        if total_src > 0:
+                            job["step_pct"] = min(99, int((read_bytes / total_src) * 100))
+        finally:
+            try:
+                first_stdin.close()
+            except Exception:
+                pass
+        return read_bytes
+
+    async def _bridge_dec_to_dst() -> None:
+        if not p_dec:
+            return
+        assert p_dec.stdout is not None and p_dst.stdin is not None
+        try:
+            while True:
+                if job.get("cancel_requested"):
+                    raise asyncio.CancelledError()
+                chunk = await p_dec.stdout.read(1024 * 1024)
+                if not chunk:
+                    break
+                p_dst.stdin.write(chunk)
+                await p_dst.stdin.drain()
+        finally:
+            try:
+                p_dst.stdin.close()
+            except Exception:
+                pass
+
+    try:
+        if p_dec:
+            await asyncio.gather(_feed_source(), _bridge_dec_to_dst())
+            rc_dec = await p_dec.wait()
+            rc_dst = await p_dst.wait()
+            err_dec = (await p_dec.stderr.read()).decode(errors="ignore").strip() if p_dec.stderr else ""
+            err_dst = (await p_dst.stderr.read()).decode(errors="ignore").strip() if p_dst.stderr else ""
+            if rc_dec != 0:
+                raise RuntimeError(f"{step_label} decompressor failed (rc={rc_dec}): {err_dec[:400]}")
+            if rc_dst != 0:
+                raise RuntimeError(f"{step_label} restore command failed (rc={rc_dst}): {err_dst[:400]}")
+        else:
+            await _feed_source()
+            rc_dst = await p_dst.wait()
+            err_dst = (await p_dst.stderr.read()).decode(errors="ignore").strip() if p_dst.stderr else ""
+            if rc_dst != 0:
+                raise RuntimeError(f"{step_label} restore command failed (rc={rc_dst}): {err_dst[:400]}")
+    except asyncio.CancelledError:
+        for p in ([p_dec, p_dst] if p_dec else [p_dst]):
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        raise
+    finally:
+        _SYS_BACKUP_PROCS.pop(job_id, None)
+
+    job["step_pct"] = 100
+    return total_src
+
+
+def _verify_backup_dir_sync(backup_dir: Path, password: str = "") -> dict[str, Any]:
+    chain, missing_parent = _resolve_restore_chain(backup_dir)
+    if missing_parent:
+        return {"ok": False, "error": f"Broken incremental chain: missing parent backup '{missing_parent}'."}
+
+    checked_files = 0
+    for cdir, manifest in chain:
+        encrypted = bool(manifest.get("encrypted"))
+        arts = manifest.get("artifacts", [])
+        if encrypted:
+            first_enc = next((cdir / a["file"] for a in arts if (cdir / a["file"]).is_file()), None)
+            if first_enc:
+                pw_ok, pw_msg = _verify_csie_password(first_enc, password)
+                if not pw_ok:
+                    return {"ok": False, "error": pw_msg, "encrypted": True}
+        sha_file = cdir / "SHA256SUMS.txt"
+        if sha_file.is_file():
+            for line in sha_file.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                parts = line.split(None, 1)
+                if len(parts) != 2:
+                    continue
+                expected_hash, fname = parts[0].strip(), parts[1].strip()
+                fpath = cdir / fname
+                if not fpath.is_file():
+                    return {"ok": False, "error": f"Missing backup image: {fpath}"}
+                h = hashlib.sha256()
+                with open(fpath, "rb") as fh:
+                    for blk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
+                        h.update(blk)
+                if h.hexdigest().lower() != expected_hash.lower():
+                    return {"ok": False, "error": f"SHA-256 mismatch on {fname}! Backup file may be corrupted."}
+                checked_files += 1
+        else:
+            for a in arts:
+                if not (cdir / a["file"]).is_file():
+                    return {"ok": False, "error": f"Missing backup image: {cdir / a['file']}"}
+                checked_files += 1
+    return {
+        "ok": True,
+        "chain_length": len(chain),
+        "checked_files": checked_files,
+        "encrypted": any(bool(m.get("encrypted")) for _, m in chain),
+    }
+
+
+async def _run_system_restore_job(
+    job_id: str,
+    req: SystemBackupRestoreStartRequest,
+    chain: list[tuple[Path, dict[str, Any]]],
+    target_disk_info: dict[str, Any],
+) -> None:
+    job = _SYS_BACKUP_JOBS[job_id]
+    log = job["logs"]
+
+    def _log(msg: str) -> None:
+        ts = datetime.now().strftime("%H:%M:%S")
+        log.append(f"[{ts}] {msg}")
+        if len(log) > 250:
+            del log[:-250]
+
+    target_disk = req.target_disk.strip()
+    temp_mounts: list[Path] = []
+    latest_dir, latest_manifest = chain[-1]
+    base_dir, base_manifest = chain[0]
+    pw = (req.encrypt_password or "").strip()
+
+    try:
+        _log(f"Starting Bare-Metal Restore of '{latest_manifest.get('backup_name')}' ({len(chain)} backup step(s)) -> {target_disk}")
+
+        # Step 1: Verify encryption password & SHA-256 checksums BEFORE touching target disk
+        if req.verify_checksum or any(bool(m.get("encrypted")) for _, m in chain):
+            job["current_step"] = "Verifying backup integrity & encryption key (before writing to disk)"
+            _log("Verifying encryption key & SHA-256 checksums across restore chain...")
+            vres = await asyncio.to_thread(_verify_backup_dir_sync, latest_dir, pw)
+            if not vres.get("ok"):
+                raise RuntimeError(vres.get("error") or "Backup verification failed")
+            _log(f"Verification PASSED ({vres.get('checked_files', 0)} image file(s) verified).")
+        job["overall_pct"] = 10
+
+        # Step 2: Unmount any active partitions / swap on target disk
+        job["current_step"] = f"Unmounting partitions on {target_disk}"
+        for p in target_disk_info.get("partitions", []):
+            p_path = p.get("path", "")
+            for mp in p.get("mountpoints", []):
+                if mp == "[SWAP]":
+                    subprocess.run(["swapoff", p_path], capture_output=True, timeout=15)
+                elif mp:
+                    _log(f"Unmounting {mp} ({p_path})...")
+                    subprocess.run(["umount", "-R", mp], capture_output=True, timeout=20)
+        job["overall_pct"] = 15
+
+        # Step 3: Restore GPT / MBR Partition Table
+        sfdisk_file = latest_dir / "partition-table.sfdisk"
+        if not sfdisk_file.is_file():
+            sfdisk_file = base_dir / "partition-table.sfdisk"
+        if req.restore_partition_table and sfdisk_file.is_file() and shutil.which("sfdisk"):
+            job["current_step"] = f"Restoring GPT/MBR partition table onto {target_disk}"
+            _log(f"Applying partition table from {sfdisk_file.name} to {target_disk}...")
+            sf_txt = sfdisk_file.read_text(encoding="utf-8")
+            src_disk = latest_manifest.get("disk_path", "")
+            if src_disk and src_disk != target_disk:
+                sf_txt = sf_txt.replace(src_disk, target_disk)
+            p_sf = subprocess.run(["sfdisk", "--force", target_disk], input=sf_txt, text=True, capture_output=True, timeout=30)
+            if p_sf.returncode != 0:
+                raise RuntimeError(f"sfdisk failed on {target_disk}: {p_sf.stderr.strip()}")
+            subprocess.run(["partprobe", target_disk], capture_output=True, timeout=15)
+            subprocess.run(["udevadm", "settle"], capture_output=True, timeout=15)
+            await asyncio.sleep(1.5)
+            _log("Partition table restored cleanly.")
+        job["overall_pct"] = 22
+
+        # Read source lsblk.json for original filesystem UUIDs
+        lsblk_info: dict[str, Any] = {}
+        lsblk_file = latest_dir / "lsblk.json"
+        if lsblk_file.is_file():
+            try:
+                lsblk_info = json.loads(lsblk_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        uuid_by_src_part = {p.get("path"): p.get("uuid", "") for p in lsblk_info.get("partitions", []) if p.get("path")}
+
+        # Step 4: Restore EFI / Raw images (always use latest snapshot's EFI/raw images)
+        raw_arts = [a for a in latest_manifest.get("artifacts", []) if a.get("kind") == "raw_img"]
+        btrfs_steps = [(cdir, m, a) for cdir, m in chain for a in m.get("artifacts", []) if a.get("kind") == "btrfs_send"]
+        tar_steps = [(cdir, m, a) for cdir, m in chain for a in m.get("artifacts", []) if a.get("kind") == "tar_archive"]
+        total_ops = max(1, len(raw_arts) + len(btrfs_steps) + len(tar_steps))
+        done_ops = 0
+
+        restored_efi_part = ""
+        restored_root_part = ""
+        restored_root_btrfs = False
+
+        for art in raw_arts:
+            if job.get("cancel_requested"):
+                raise asyncio.CancelledError()
+            tgt_part = _map_partition_path(art["partition"], target_disk)
+            if art.get("role") == "efi":
+                restored_efi_part = tgt_part
+            if art.get("role") == "os_root":
+                restored_root_part = tgt_part
+            src_img = latest_dir / art["file"]
+            job["step_pct"] = 0
+            job["current_step"] = f"Restoring {art['file']} -> {tgt_part} ({art.get('role', '').upper()})"
+            _log(f"Writing raw image {art['file']} -> {tgt_part}")
+            await _stream_file_to_cmd(
+                job,
+                job_id,
+                src_img,
+                ["dd", f"of={tgt_part}", "bs=4M", "conv=fsync", "status=none"],
+                latest_manifest.get("compression", "zstd"),
+                encrypted=bool(art.get("encrypted") or latest_manifest.get("encrypted")),
+                encrypt_password=pw,
+                step_label=art["file"],
+            )
+            done_ops += 1
+            job["overall_pct"] = 22 + int((done_ops / total_ops) * 68)
+            _log(f"Restored {tgt_part} cleanly.")
+
+        # Step 5: Restore Btrfs FULL -> Incremental chains per partition
+        btrfs_by_part: dict[str, list[tuple[Path, dict[str, Any], dict[str, Any]]]] = {}
+        for item in btrfs_steps:
+            btrfs_by_part.setdefault(item[2]["partition"], []).append(item)
+
+        for src_part, steps in btrfs_by_part.items():
+            tgt_part = _map_partition_path(src_part, target_disk)
+            orig_uuid = uuid_by_src_part.get(src_part, "")
+            if any(a.get("role") == "os_root" for _, _, a in steps):
+                restored_root_part = tgt_part
+                restored_root_btrfs = True
+            job["current_step"] = f"Formatting Btrfs {tgt_part}"
+            mkfs_cmd = ["mkfs.btrfs", "-f"]
+            if orig_uuid:
+                mkfs_cmd += ["-U", orig_uuid]
+            mkfs_cmd.append(tgt_part)
+            _log(f"Formatting {tgt_part} as Btrfs" + (f" (UUID {orig_uuid})" if orig_uuid else ""))
+            p_mk = subprocess.run(mkfs_cmd, capture_output=True, text=True, timeout=60)
+            if p_mk.returncode != 0:
+                raise RuntimeError(f"mkfs.btrfs failed on {tgt_part}: {p_mk.stderr.strip()}")
+
+            mnt = Path(f"/tmp/csi_restore_{job_id}_{Path(tgt_part).name}")
+            mnt.mkdir(parents=True, exist_ok=True)
+            p_mnt = subprocess.run(["mount", tgt_part, str(mnt)], capture_output=True, text=True, timeout=30)
+            if p_mnt.returncode != 0:
+                raise RuntimeError(f"mount {tgt_part} failed: {p_mnt.stderr.strip()}")
+            temp_mounts.append(mnt)
+
+            latest_snap_by_subvol: dict[str, str] = {}
+            for cdir, manifest, art in steps:
+                if job.get("cancel_requested"):
+                    raise asyncio.CancelledError()
+                before_entries = {p.name for p in mnt.iterdir()}
+                job["step_pct"] = 0
+                inc_lbl = "INCREMENTAL" if art.get("incremental") else "FULL BASE"
+                job["current_step"] = f"Receiving Btrfs {inc_lbl}: {art['file']} -> {tgt_part}"
+                _log(f"Running btrfs receive ({inc_lbl}): {art['file']}")
+                await _stream_file_to_cmd(
+                    job,
+                    job_id,
+                    cdir / art["file"],
+                    ["btrfs", "receive", "-q", str(mnt)],
+                    manifest.get("compression", "zstd"),
+                    encrypted=bool(art.get("encrypted") or manifest.get("encrypted")),
+                    encrypt_password=pw,
+                    step_label=art["file"],
+                )
+                after_entries = {p.name for p in mnt.iterdir()}
+                new_entries = sorted(after_entries - before_entries)
+                subvol_name = art.get("subvol") or "@"
+                if new_entries:
+                    latest_snap_by_subvol[subvol_name] = new_entries[-1]
+                done_ops += 1
+                job["overall_pct"] = 22 + int((done_ops / total_ops) * 68)
+
+            # Promote latest received RO snapshots into writable @ / @home subvolumes
+            for subvol_name, snap_name in latest_snap_by_subvol.items():
+                snap_path = mnt / snap_name
+                live_path = mnt / subvol_name
+                if live_path.exists():
+                    subprocess.run(["btrfs", "subvolume", "delete", str(live_path)], capture_output=True, timeout=30)
+                _log(f"Creating writable Btrfs subvolume '{subvol_name}' from '{snap_name}'")
+                p_prom = subprocess.run(["btrfs", "subvolume", "snapshot", str(snap_path), str(live_path)], capture_output=True, text=True, timeout=30)
+                if p_prom.returncode != 0:
+                    raise RuntimeError(f"Failed creating writable subvolume {subvol_name}: {p_prom.stderr.strip()}")
+            subprocess.run(["sync"], timeout=20)
+            subprocess.run(["umount", str(mnt)], capture_output=True, timeout=20)
+            if mnt in temp_mounts:
+                temp_mounts.remove(mnt)
+            shutil.rmtree(mnt, ignore_errors=True)
+
+        # Step 6: Restore ext4 / xfs / tar chains per partition
+        tar_by_part: dict[str, list[tuple[Path, dict[str, Any], dict[str, Any]]]] = {}
+        for item in tar_steps:
+            tar_by_part.setdefault(item[2]["partition"], []).append(item)
+
+        for src_part, steps in tar_by_part.items():
+            tgt_part = _map_partition_path(src_part, target_disk)
+            orig_uuid = uuid_by_src_part.get(src_part, "")
+            fstype = (steps[0][2].get("fstype") or "ext4").lower()
+            if any(a.get("role") == "os_root" for _, _, a in steps):
+                restored_root_part = tgt_part
+            if fstype == "xfs" and shutil.which("mkfs.xfs"):
+                mk_cmd = ["mkfs.xfs", "-f"] + (["-m", f"uuid={orig_uuid}"] if orig_uuid else []) + [tgt_part]
+            else:
+                mk_cmd = ["mkfs.ext4", "-F"] + (["-U", orig_uuid] if orig_uuid else []) + [tgt_part]
+            _log(f"Formatting {tgt_part} ({fstype})")
+            p_mk = subprocess.run(mk_cmd, capture_output=True, text=True, timeout=60)
+            if p_mk.returncode != 0:
+                raise RuntimeError(f"mkfs failed on {tgt_part}: {p_mk.stderr.strip()}")
+
+            mnt = Path(f"/tmp/csi_restore_{job_id}_{Path(tgt_part).name}")
+            mnt.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["mount", tgt_part, str(mnt)], check=True, timeout=30)
+            temp_mounts.append(mnt)
+            for cdir, manifest, art in steps:
+                job["step_pct"] = 0
+                job["current_step"] = f"Extracting {art['file']} -> {tgt_part}"
+                _log(f"Extracting {art['file']} -> {tgt_part}")
+                await _stream_file_to_cmd(
+                    job,
+                    job_id,
+                    cdir / art["file"],
+                    ["tar", "--listed-incremental=/dev/null", "--xattrs", "--acls", "--numeric-owner", "-xf", "-", "-C", str(mnt)],
+                    manifest.get("compression", "zstd"),
+                    encrypted=bool(art.get("encrypted") or manifest.get("encrypted")),
+                    encrypt_password=pw,
+                    step_label=art["file"],
+                )
+                done_ops += 1
+                job["overall_pct"] = 22 + int((done_ops / total_ops) * 68)
+            subprocess.run(["sync"], timeout=20)
+            subprocess.run(["umount", str(mnt)], capture_output=True, timeout=20)
+            if mnt in temp_mounts:
+                temp_mounts.remove(mnt)
+            shutil.rmtree(mnt, ignore_errors=True)
+
+        # Step 7: Recreate swap partition UUID if present in lsblk.json
+        for p in lsblk_info.get("partitions", []):
+            if p.get("role") == "swap" and p.get("path"):
+                tgt_swap = _map_partition_path(p["path"], target_disk)
+                if Path(tgt_swap).exists():
+                    sw_cmd = ["mkswap"] + (["-U", p["uuid"]] if p.get("uuid") else []) + [tgt_swap]
+                    subprocess.run(sw_cmd, capture_output=True, timeout=20)
+                    _log(f"Recreated swap on {tgt_swap}" + (f" (UUID {p.get('uuid')})" if p.get("uuid") else ""))
+
+        # Step 8: Optional GRUB UEFI bootloader repair
+        if req.reinstall_grub and restored_root_part and restored_efi_part and shutil.which("chroot"):
+            job["current_step"] = "Reinstalling GRUB/UEFI bootloader onto restored drive"
+            _log(f"Reinstalling GRUB bootloader ({restored_root_part} + EFI {restored_efi_part})...")
+            chroot_mnt = Path(f"/tmp/csi_grub_{job_id}")
+            chroot_mnt.mkdir(parents=True, exist_ok=True)
+            try:
+                mnt_opts = ["-o", "subvol=@"] if restored_root_btrfs else []
+                subprocess.run(["mount", *mnt_opts, restored_root_part, str(chroot_mnt)], check=True, timeout=20)
+                temp_mounts.append(chroot_mnt)
+                efi_dir = chroot_mnt / "boot" / "efi"
+                efi_dir.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["mount", restored_efi_part, str(efi_dir)], check=True, timeout=20)
+                for bdir in ("dev", "proc", "sys"):
+                    subprocess.run(["mount", "--bind", f"/{bdir}", str(chroot_mnt / bdir)], check=True, timeout=15)
+                p_gr = subprocess.run(["chroot", str(chroot_mnt), "grub-install", "--target=x86_64-efi", "--efi-directory=/boot/efi", "--removable", "--recheck"], capture_output=True, text=True, timeout=60)
+                if p_gr.returncode == 0:
+                    _log("GRUB UEFI bootloader installed cleanly (--removable fallback included).")
+                else:
+                    _log(f"GRUB install note (non-fatal): {p_gr.stderr.strip()[:200]}")
+            except Exception as g_exc:
+                _log(f"GRUB repair skipped (non-fatal, EFI image already restored): {g_exc}")
+            finally:
+                for sub in ("sys", "proc", "dev", "boot/efi"):
+                    subprocess.run(["umount", "-l", str(chroot_mnt / sub)], capture_output=True, timeout=10)
+                subprocess.run(["umount", "-l", str(chroot_mnt)], capture_output=True, timeout=10)
+                if chroot_mnt in temp_mounts:
+                    temp_mounts.remove(chroot_mnt)
+                shutil.rmtree(chroot_mnt, ignore_errors=True)
+
+        job["overall_pct"] = 100
+        job["current_step"] = f"Restore completed cleanly onto {target_disk}! Ready to reboot."
+        job["status"] = "completed"
+        job["finished_at"] = _utc_now()
+        _log(f"RESTORE COMPLETE! {target_disk} has been restored from '{latest_manifest.get('backup_name')}'. You can now reboot into the restored drive.")
+
+    except asyncio.CancelledError:
+        job["status"] = "cancelled"
+        job["current_step"] = "Restore cancelled by user"
+        job["finished_at"] = _utc_now()
+        _log("Restore cancelled.")
+    except Exception as exc:
+        job["status"] = "failed"
+        job["error"] = str(exc)
+        job["current_step"] = f"Restore failed: {exc}"
+        job["finished_at"] = _utc_now()
+        _log(f"ERROR: {exc}")
+    finally:
+        for mnt in list(temp_mounts):
+            try:
+                subprocess.run(["umount", "-R", "-l", str(mnt)], capture_output=True, timeout=15)
+                shutil.rmtree(mnt, ignore_errors=True)
+            except Exception:
+                pass
+
+
+@app.post("/api/system-backup/restore/verify", dependencies=[Depends(require_auth)])
+async def system_backup_restore_verify(req: SystemBackupVerifyRequest) -> dict[str, Any]:
+    bdir = Path(req.backup_dir).expanduser().resolve()
+    if not bdir.is_dir():
+        raise HTTPException(status_code=404, detail=f"Backup folder not found: {bdir}")
+    res = await asyncio.to_thread(_verify_backup_dir_sync, bdir, req.encrypt_password.strip())
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Verification failed")
+    return {"status": "ok", **res}
+
+
+@app.post("/api/system-backup/restore/preview", dependencies=[Depends(require_auth)])
+async def system_backup_restore_preview(req: SystemBackupRestorePreviewRequest) -> dict[str, Any]:
+    bdir = Path(req.backup_dir).expanduser().resolve()
+    try:
+        chain, missing_parent = _resolve_restore_chain(bdir)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    info = await asyncio.to_thread(_discover_system_disks)
+    disks = info.get("disks", [])
+    latest_manifest = chain[-1][1]
+    encrypted = any(bool(m.get("encrypted")) for _, m in chain)
+
+    pw_status = "not_needed"
+    if encrypted:
+        if not req.encrypt_password.strip():
+            pw_status = "required"
+        else:
+            first_enc = next((cdir / a["file"] for cdir, m in chain for a in m.get("artifacts", []) if (cdir / a["file"]).is_file()), None)
+            if first_enc:
+                ok, _ = _verify_csie_password(first_enc, req.encrypt_password.strip())
+                pw_status = "valid" if ok else "invalid"
+
+    warnings: list[str] = []
+    if missing_parent:
+        warnings.append(f"Missing parent backup '{missing_parent}' in incremental chain — restore requires the full chain.")
+    if not info.get("is_privileged"):
+        warnings.append("Running without root/Administrator rights — live disk restore requires root (systemd service or Live USB sudo).")
+
+    target_blocked_reason = ""
+    if req.target_disk:
+        tdisk = next((d for d in disks if d["path"] == req.target_disk), None)
+        if not tdisk:
+            target_blocked_reason = f"Target disk {req.target_disk} not found."
+        elif tdisk.get("is_os_disk"):
+            target_blocked_reason = f"{req.target_disk} is your CURRENTLY BOOTED OS DRIVE. Boot from a Linux Live USB (or choose a secondary/spare SSD) to overwrite an OS drive safely."
+        else:
+            # Ensure backup folder is not located on the target disk
+            try:
+                b_dev = os.stat(bdir).st_dev
+                for p in tdisk.get("partitions", []):
+                    for mp in p.get("mountpoints", []):
+                        if mp and mp != "[SWAP]" and Path(mp).exists() and os.stat(mp).st_dev == b_dev:
+                            target_blocked_reason = f"The backup files themselves live on {req.target_disk} ({mp})! Copy the backup to another drive/USB first."
+            except OSError:
+                pass
+
+    return {
+        "status": "ok",
+        "backup_dir": str(bdir),
+        "backup_name": latest_manifest.get("backup_name"),
+        "source_disk": latest_manifest.get("disk_path"),
+        "source_model": latest_manifest.get("disk_model"),
+        "source_size_bytes": latest_manifest.get("disk_size_bytes", 0),
+        "encrypted": encrypted,
+        "password_status": pw_status,
+        "missing_parent": missing_parent,
+        "chain": [
+            {
+                "backup_name": m.get("backup_name"),
+                "type": m.get("actual_backup_type") or m.get("backup_type") or "full",
+                "created_at": m.get("created_at"),
+                "size_bytes": m.get("total_size_bytes", 0),
+                "files": [a.get("file") for a in m.get("artifacts", [])],
+            }
+            for _, m in chain
+        ],
+        "disks": disks,
+        "warnings": warnings,
+        "target_blocked_reason": target_blocked_reason,
+    }
+
+
+@app.post("/api/system-backup/restore/start", dependencies=[Depends(require_auth)])
+async def system_backup_restore_start(req: SystemBackupRestoreStartRequest) -> dict[str, Any]:
+    if IS_WINDOWS:
+        raise HTTPException(
+            status_code=400,
+            detail="On Windows, restore live system images via Windows Recovery (Shift + Restart -> Troubleshoot -> System Image Recovery).",
+        )
+    if req.confirm_disk.strip() != req.target_disk.strip():
+        raise HTTPException(status_code=400, detail=f"Confirmation mismatch: type '{req.target_disk}' exactly to confirm disk overwrite.")
+
+    info = await asyncio.to_thread(_discover_system_disks)
+    if not info.get("is_privileged"):
+        raise HTTPException(status_code=403, detail="Bare-metal disk restore requires root privileges.")
+
+    tdisk = next((d for d in info.get("disks", []) if d["path"] == req.target_disk), None)
+    if not tdisk:
+        raise HTTPException(status_code=404, detail=f"Target disk not found: {req.target_disk}")
+    if tdisk.get("is_os_disk"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Safety lock: cannot overwrite currently booted OS disk {req.target_disk}. Boot from a Live USB or pick a spare target SSD.",
+        )
+
+    bdir = Path(req.backup_dir).expanduser().resolve()
+    try:
+        chain, missing_parent = _resolve_restore_chain(bdir)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if missing_parent:
+        raise HTTPException(status_code=400, detail=f"Broken incremental chain: missing parent '{missing_parent}'.")
+
+    # Prevent wiping the drive that stores the backup itself
+    b_dev = os.stat(bdir).st_dev
+    for p in tdisk.get("partitions", []):
+        for mp in p.get("mountpoints", []):
+            if mp and mp != "[SWAP]" and Path(mp).exists() and os.stat(mp).st_dev == b_dev:
+                raise HTTPException(status_code=400, detail=f"Safety lock: backup files live on {req.target_disk} ({mp})!")
+
+    # Verify password immediately before accepting the restore job
+    if any(bool(m.get("encrypted")) for _, m in chain):
+        first_enc = next((cdir / a["file"] for cdir, m in chain for a in m.get("artifacts", []) if (cdir / a["file"]).is_file()), None)
+        if first_enc:
+            ok, msg = _verify_csie_password(first_enc, req.encrypt_password.strip())
+            if not ok:
+                raise HTTPException(status_code=400, detail=msg)
+
+    running = [j for j in _SYS_BACKUP_JOBS.values() if j.get("status") == "running"]
+    if running:
+        raise HTTPException(status_code=409, detail=f"Job '{running[0]['backup_name']}' is already running.")
+
+    latest_m = chain[-1][1]
+    job_id = f"res_{uuid.uuid4().hex[:8]}"
+    _SYS_BACKUP_JOBS[job_id] = {
+        "id": job_id,
+        "backup_name": f"RESTORE: {latest_m.get('backup_name')}",
+        "backup_dir": str(bdir),
+        "dest_dir": req.target_disk,
+        "mode": "restore",
+        "engine": latest_m.get("engine", "smart"),
+        "compression": latest_m.get("compression", "zstd"),
+        "backup_type": "restore",
+        "actual_backup_type": "restore",
+        "encrypted": any(bool(m.get("encrypted")) for _, m in chain),
+        "disk_path": req.target_disk,
+        "disk_model": tdisk.get("model", ""),
+        "partitions": latest_m.get("partitions", []),
+        "status": "running",
+        "overall_pct": 0,
+        "step_pct": 0,
+        "current_step": "Starting restore verification...",
+        "current_bytes_in": 0,
+        "current_bytes_out": 0,
+        "speed_mbps": 0.0,
+        "total_size_bytes": 0,
+        "artifacts": [],
+        "logs": [],
+        "error": "",
+        "cancel_requested": False,
+        "started_at": _utc_now(),
+        "finished_at": None,
+    }
+    asyncio.create_task(_run_system_restore_job(job_id, req, chain, tdisk))
+    return {"status": "ok", "job": _SYS_BACKUP_JOBS[job_id]}
 
 
 # ---------- v1.5.0 Pro Modules (100% Original MIT Clean-Room Implementations) ----------

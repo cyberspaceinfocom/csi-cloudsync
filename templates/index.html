@@ -399,7 +399,7 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.13.0</span></h1>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.14.0</span></h1>
         <small>Visual Dual-Pane Sync • System &amp; Disk Backup (EFI + OS) • Snapshots • 70+ Clouds</small>
       </div>
     </div>
@@ -894,6 +894,7 @@
             <span>💿 System, Disk &amp; Partition Backup <span class="tag tag-ok">Hasleo / Rescuezilla Style</span></span>
             <div class="row">
               <span id="sysPrivBadge" class="tag tag-run">SCANNING DISKS...</span>
+              <button class="btn btn-sm btn-primary" onclick="openRestoreWizard('')">🔄 Restore Backup</button>
               <button class="btn btn-sm" onclick="loadSystemDisks()">↻ Rescan Drives</button>
             </div>
           </div>
@@ -1134,6 +1135,66 @@
       </div>
       </div><!-- /osUrBackupPane -->
     </div><!-- /osWorkspace -->
+
+    <!-- VISUAL SYSTEM & DISK RESTORE WIZARD MODAL -->
+    <div id="sysRestoreModal" class="modal-bg">
+      <div class="modal" style="max-width:780px;">
+        <div class="card-title">
+          <span>🔄 Visual System &amp; Disk Restore Wizard <span class="tag tag-warn">Bare-Metal</span></span>
+          <button class="btn btn-sm" onclick="closeModal('sysRestoreModal')">✕</button>
+        </div>
+        <p style="margin:0 0 12px; font-size:12.5px; color:var(--muted);">
+          Restores GPT/MBR partition table, EFI boot partition, original UUIDs, and the complete FULL → Incremental backup chain onto your chosen target drive.
+        </p>
+
+        <div style="margin-bottom:12px;">
+          <label>① Backup Folder (containing <code>backup-manifest.json</code>)</label>
+          <div class="row">
+            <input id="resBackupDir" placeholder="/mnt/480/CSI-System-Backups/..." />
+            <button class="btn btn-icon" title="Browse Backup Folder" onclick="openBrowserForInput('resBackupDir', 'local')">📁</button>
+            <button class="btn btn-sm btn-primary" onclick="loadRestorePreview()">🔍 Load Backup</button>
+          </div>
+        </div>
+
+        <div id="resPreviewBox" style="display:none;">
+          <div id="resChainCard" style="padding:12px; background:var(--panel-2); border:1px solid var(--border); border-radius:10px; margin-bottom:12px; font-size:12.5px;"></div>
+
+          <div id="resEncryptWrap" style="display:none; margin-bottom:12px; padding:12px; background:rgba(245,158,11,.1); border:1px solid var(--amber); border-radius:10px;">
+            <label>🔒 ② AES-256-GCM Decryption Password (Required)</label>
+            <div class="row">
+              <input id="resPassword" type="password" placeholder="Enter password used when creating this backup" />
+              <button class="btn btn-sm" onclick="verifyRestoreBackupFromModal()">🔑 Test Key &amp; Verify SHA-256</button>
+            </div>
+            <div id="resPwFeedback" style="font-size:12px; margin-top:6px;"></div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label>③ Select Target Disk to Restore Onto (All data on target disk will be replaced)</label>
+            <div id="resTargetDisks" style="display:flex; flex-direction:column; gap:8px; margin-top:6px;"></div>
+            <div id="resTargetWarning" style="display:none; margin-top:8px; padding:10px; background:rgba(239,68,68,.12); border:1px solid var(--red); border-radius:8px; font-size:12.5px; color:#fca5a5;"></div>
+          </div>
+
+          <div class="row" style="gap:16px; flex-wrap:wrap; margin-bottom:12px;">
+            <label class="chk-row"><input type="checkbox" id="resVerifySha" checked /> ✓ Verify SHA-256 Before Writing</label>
+            <label class="chk-row"><input type="checkbox" id="resRestorePt" checked /> Restore GPT/MBR Partition Table</label>
+            <label class="chk-row"><input type="checkbox" id="resReinstallGrub" checked /> Repair GRUB / UEFI Bootloader</label>
+          </div>
+
+          <div style="padding:12px; background:rgba(239,68,68,.08); border:1px solid var(--border); border-radius:10px; margin-bottom:12px;">
+            <label style="color:#fca5a5;">④ Safety Confirmation — Type exact target disk path (e.g. <code>/dev/sdd</code>) to unlock Restore:</label>
+            <input id="resConfirmDisk" placeholder="Type target disk path here (e.g. /dev/sdd)" oninput="updateRestoreBtnState()" />
+          </div>
+
+          <div class="row" style="justify-content:space-between; flex-wrap:wrap;">
+            <button class="btn btn-sm" onclick="verifyRestoreBackupFromModal()">✓ Verify Backup Only (Safe Read-Only)</button>
+            <div class="row">
+              <button class="btn btn-sm" onclick="closeModal('sysRestoreModal')">Cancel</button>
+              <button id="resStartBtn" class="btn btn-danger" disabled onclick="startSystemRestore()">🔄 Start Bare-Metal Restore</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- RESTORE GUIDE MODAL -->
     <div id="restoreGuideModal" class="modal-bg">
@@ -3577,8 +3638,10 @@ async function loadSavedSystemBackups() {
         <td style="font-size:12px;">${esc((b.created_at || '').replace('T', ' ').replace('Z', ''))}</td>
         <td>
           <div class="row" style="gap:6px; flex-wrap:wrap;">
-            <button class="btn btn-sm btn-green" onclick="uploadSysBackupToCloud(${i})">☁️ Upload to Cloud</button>
-            <button class="btn btn-sm" onclick="openRestoreGuide(${i})">📖 Restore Guide</button>
+            <button class="btn btn-sm btn-primary" onclick="openRestoreWizardByIndex(${i})">🔄 Restore</button>
+            <button class="btn btn-sm" onclick="quickVerifyBackup(${i})">✓ Verify</button>
+            <button class="btn btn-sm btn-green" onclick="uploadSysBackupToCloud(${i})">☁️ Cloud</button>
+            <button class="btn btn-sm" onclick="openRestoreGuide(${i})">📖 Guide</button>
           </div>
         </td>
       </tr>`).join('');
@@ -3607,6 +3670,218 @@ function openRestoreGuide(idx) {
 function copyRestoreGuide() {
   const txt = document.getElementById('restoreGuideBody').textContent || '';
   navigator.clipboard?.writeText(txt).then(() => toast('Copied restore commands to clipboard!')).catch(() => toast('Select and copy text from the box.'));
+}
+
+// ---------- Visual Bare-Metal Restore Wizard ----------
+const restoreState = {
+  backupDir: '',
+  targetDisk: '',
+  preview: null,
+};
+
+function openRestoreWizardByIndex(idx) {
+  const b = sysState.savedBackups[idx];
+  if (!b) return;
+  openRestoreWizard(b.backup_dir || '');
+}
+
+function openRestoreWizard(backupDir) {
+  restoreState.backupDir = backupDir || '';
+  restoreState.targetDisk = '';
+  restoreState.preview = null;
+  document.getElementById('resBackupDir').value = restoreState.backupDir;
+  document.getElementById('resPassword').value = '';
+  document.getElementById('resConfirmDisk').value = '';
+  document.getElementById('resPwFeedback').textContent = '';
+  document.getElementById('resPreviewBox').style.display = 'none';
+  document.getElementById('resStartBtn').disabled = true;
+  openModal('sysRestoreModal');
+  if (restoreState.backupDir) loadRestorePreview();
+}
+
+async function loadRestorePreview() {
+  const backup_dir = document.getElementById('resBackupDir').value.trim();
+  if (!backup_dir) return toast('Enter or browse to a backup folder first.');
+  restoreState.backupDir = backup_dir;
+  try {
+    const r = await api('/api/system-backup/restore/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        backup_dir,
+        target_disk: restoreState.targetDisk,
+        encrypt_password: document.getElementById('resPassword').value,
+      }),
+    });
+    restoreState.preview = r;
+    document.getElementById('resPreviewBox').style.display = 'block';
+
+    // Render backup summary & incremental chain
+    const chainHtml = (r.chain || []).map((c, i) => `
+      <span class="tag ${c.type === 'incremental' ? 'tag-run' : 'tag-purple'}">${i + 1}. ${esc(c.type.toUpperCase())}: ${esc(c.backup_name)} (${fmtBytes(c.size_bytes)})</span>
+    `).join(' → ');
+    const warnHtml = (r.warnings || []).map(w => `<div style="color:#fcd34d; margin-top:6px;">⚠ ${esc(w)}</div>`).join('');
+    document.getElementById('resChainCard').innerHTML = `
+      <div><b>Backup:</b> ${esc(r.backup_name)} ${r.encrypted ? '<span class="tag tag-ok">🔒 AES-256-GCM</span>' : '<span class="tag">Unencrypted</span>'}</div>
+      <div style="color:var(--muted); margin-top:4px;"><b>Original Source:</b> ${esc(r.source_disk)} (${esc(r.source_model || '')} — ${fmtBytes(r.source_size_bytes)})</div>
+      <div style="margin-top:8px;"><b>Restore Chain (${(r.chain || []).length} step):</b><div style="margin-top:4px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">${chainHtml}</div></div>
+      ${warnHtml}`;
+
+    document.getElementById('resEncryptWrap').style.display = r.encrypted ? 'block' : 'none';
+
+    // Pick first safe non-OS disk by default if none selected yet
+    const disks = r.disks || [];
+    if (!restoreState.targetDisk) {
+      const safe = disks.find(d => !d.is_os_disk);
+      if (safe) restoreState.targetDisk = safe.path;
+    }
+    renderRestoreTargetDisks(disks);
+    if (restoreState.targetDisk && !r.target_blocked_reason) {
+      // Re-query once with auto-picked target disk to check backup-on-same-disk safety
+      const r2 = await api('/api/system-backup/restore/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          backup_dir,
+          target_disk: restoreState.targetDisk,
+          encrypt_password: document.getElementById('resPassword').value,
+        }),
+      });
+      restoreState.preview = r2;
+    }
+    renderRestoreTargetWarning();
+    updateRestoreBtnState();
+  } catch (e) {
+    toast(`Preview error: ${e.message}`);
+  }
+}
+
+function renderRestoreTargetDisks(disks) {
+  const box = document.getElementById('resTargetDisks');
+  if (!disks.length) {
+    box.innerHTML = `<div style="color:var(--muted); font-size:12.5px;">No physical disks detected.</div>`;
+    return;
+  }
+  box.innerHTML = disks.map(d => {
+    const sel = restoreState.targetDisk === d.path;
+    const isOs = !!d.is_os_disk;
+    return `
+      <label style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 12px; border-radius:10px; cursor:pointer; background:var(--panel-2); border:1.5px solid ${sel ? 'var(--blue)' : 'var(--border)'}; opacity:${isOs ? '0.68' : '1'};">
+        <div class="row" style="gap:10px; flex-wrap:wrap;">
+          <input type="radio" name="resTargetDiskRadio" ${sel ? 'checked' : ''} onchange="selectRestoreTargetDisk('${esc(d.path)}')" />
+          <b>${esc(d.path)}</b>
+          <span style="color:var(--muted);">${esc(d.model)}</span>
+          <span class="tag tag-purple">${fmtBytes(d.size_bytes)}</span>
+        </div>
+        ${isOs ? '<span class="tag tag-err">⚠ CURRENT OS DRIVE (Boot Live USB)</span>' : '<span class="tag tag-ok">✓ Target Drive</span>'}
+      </label>`;
+  }).join('');
+}
+
+async function selectRestoreTargetDisk(diskPath) {
+  restoreState.targetDisk = diskPath;
+  document.getElementById('resConfirmDisk').value = '';
+  if (restoreState.preview?.disks) renderRestoreTargetDisks(restoreState.preview.disks);
+  try {
+    const r = await api('/api/system-backup/restore/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        backup_dir: restoreState.backupDir,
+        target_disk: diskPath,
+        encrypt_password: document.getElementById('resPassword').value,
+      }),
+    });
+    restoreState.preview = r;
+  } catch (_) {}
+  renderRestoreTargetWarning();
+  updateRestoreBtnState();
+}
+
+function renderRestoreTargetWarning() {
+  const warn = document.getElementById('resTargetWarning');
+  const reason = restoreState.preview?.target_blocked_reason || '';
+  if (reason) {
+    warn.style.display = 'block';
+    warn.textContent = '🛑 ' + reason;
+  } else {
+    warn.style.display = 'none';
+    warn.textContent = '';
+  }
+}
+
+function updateRestoreBtnState() {
+  const btn = document.getElementById('resStartBtn');
+  const confirmVal = (document.getElementById('resConfirmDisk')?.value || '').trim();
+  const blocked = !!(restoreState.preview?.target_blocked_reason || restoreState.preview?.missing_parent);
+  btn.disabled = blocked || !restoreState.targetDisk || confirmVal !== restoreState.targetDisk;
+}
+
+async function verifyRestoreBackupFromModal() {
+  const backup_dir = document.getElementById('resBackupDir').value.trim();
+  const encrypt_password = document.getElementById('resPassword').value;
+  const fb = document.getElementById('resPwFeedback');
+  if (fb) fb.innerHTML = `<span style="color:var(--muted);">Verifying encryption key &amp; SHA-256 checksums...</span>`;
+  try {
+    const r = await api('/api/system-backup/restore/verify', {
+      method: 'POST',
+      body: JSON.stringify({ backup_dir, encrypt_password }),
+    });
+    const msg = `✓ Verified! ${r.checked_files} image file(s) across ${r.chain_length} backup step(s) passed integrity${r.encrypted ? ' & AES-256 key' : ''} check.`;
+    if (fb) fb.innerHTML = `<span style="color:#6ee7b7; font-weight:600;">${msg}</span>`;
+    toast(msg);
+  } catch (e) {
+    if (fb) fb.innerHTML = `<span style="color:#fca5a5; font-weight:600;">✗ ${esc(e.message)}</span>`;
+    toast(`Verify failed: ${e.message}`);
+  }
+}
+
+async function quickVerifyBackup(idx) {
+  const b = sysState.savedBackups[idx];
+  if (!b) return;
+  let pw = '';
+  if (b.encrypted) {
+    pw = prompt(`Enter AES-256-GCM password to verify "${b.backup_name}":`) || '';
+    if (!pw) return;
+  }
+  toast(`Verifying "${b.backup_name}" SHA-256 checksums...`);
+  try {
+    const r = await api('/api/system-backup/restore/verify', {
+      method: 'POST',
+      body: JSON.stringify({ backup_dir: b.backup_dir, encrypt_password: pw }),
+    });
+    toast(`✓ "${b.backup_name}" PASSED! (${r.checked_files} file(s) verified across ${r.chain_length} step(s))`);
+  } catch (e) {
+    toast(`✗ Verify failed: ${e.message}`);
+  }
+}
+
+async function startSystemRestore() {
+  const confirm_disk = document.getElementById('resConfirmDisk').value.trim();
+  if (!restoreState.targetDisk || confirm_disk !== restoreState.targetDisk) {
+    return toast(`Type '${restoreState.targetDisk}' to confirm.`);
+  }
+  const btn = document.getElementById('resStartBtn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/system-backup/restore/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        backup_dir: restoreState.backupDir,
+        target_disk: restoreState.targetDisk,
+        confirm_disk,
+        encrypt_password: document.getElementById('resPassword').value,
+        verify_checksum: document.getElementById('resVerifySha').checked,
+        restore_partition_table: document.getElementById('resRestorePt').checked,
+        reinstall_grub: document.getElementById('resReinstallGrub').checked,
+      }),
+    });
+    closeModal('sysRestoreModal');
+    sysState.activeJobId = r.job.id;
+    renderSysJobProgress(r.job);
+    toast(`Started bare-metal restore onto ${restoreState.targetDisk}!`);
+    startSysJobPolling();
+  } catch (e) {
+    toast(`Restore blocked: ${e.message}`);
+    updateRestoreBtnState();
+  }
 }
 
 async function loadBootstrap() {
