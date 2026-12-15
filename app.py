@@ -36,7 +36,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from pydantic import BaseModel, Field
 
 APP_TITLE = "CSI CloudSync"
-APP_VERSION = "1.14.1"
+APP_VERSION = "1.15.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))

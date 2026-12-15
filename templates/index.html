@@ -17,12 +17,19 @@
       --blue-d: #2563eb;
       --green: #10b981;
       --green-d: #059669;
+      --green-btn: #059669;
       --amber: #f59e0b;
+      --amber-btn: #d97706;
       --red: #ef4444;
       --purple: #8b5cf6;
       --topbar-bg: rgba(17, 27, 46, 0.88);
       --log-bg: #070d18;
+      --log-text: #cbd5e1;
       --code-bg: rgba(148, 163, 184, 0.14);
+      --ok-text: #6ee7b7;
+      --info-text: #93c5fd;
+      --err-text: #fca5a5;
+      --warn-text: #fcd34d;
     }
     [data-theme="light"] {
       --bg: #f1f5f9;
@@ -31,20 +38,29 @@
       --border: #cbd5e1;
       --text: #0f172a;
       --muted: #475569;
-      --topbar-bg: rgba(255, 255, 255, 0.92);
-      --log-bg: #0f172a;
-      --code-bg: rgba(15, 23, 42, 0.08);
+      --topbar-bg: rgba(255, 255, 255, 0.94);
+      --log-bg: #f8fafc;
+      --log-text: #1e293b;
+      --code-bg: rgba(15, 23, 42, 0.07);
+      --ok-text: #047857;
+      --info-text: #1d4ed8;
+      --err-text: #b91c1c;
+      --warn-text: #b45309;
     }
-    [data-theme="light"] .badge-src { background: rgba(37,99,235,.12); color: #1d4ed8; }
-    [data-theme="light"] .badge-dst { background: rgba(5,150,105,.12); color: #047857; }
-    [data-theme="light"] .tag-ok { background: rgba(5,150,105,.14); color: #047857; }
-    [data-theme="light"] .tag-err { background: rgba(220,38,38,.12); color: #b91c1c; }
-    [data-theme="light"] .tag-run { background: rgba(37,99,235,.12); color: #1d4ed8; }
-    [data-theme="light"] .tag-warn { background: rgba(217,119,6,.14); color: #b45309; }
-    [data-theme="light"] .tag-purple { background: rgba(124,58,237,.14); color: #6d28d9; }
+    [data-theme="light"] .badge-src { background: rgba(37,99,235,.13); color: #1d4ed8; border: 1px solid rgba(37,99,235,.22); }
+    [data-theme="light"] .badge-dst { background: rgba(5,150,105,.13); color: #047857; border: 1px solid rgba(5,150,105,.24); }
+    [data-theme="light"] .tag { background: rgba(15,23,42,.07); color: #334155; }
+    [data-theme="light"] .tag-ok { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+    [data-theme="light"] .tag-err { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    [data-theme="light"] .tag-run { background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; }
+    [data-theme="light"] .tag-warn { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    [data-theme="light"] .tag-purple { background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; }
     [data-theme="light"] .acc-type { color: #1d4ed8; }
     [data-theme="light"] details summary { color: #1d4ed8 !important; }
     [data-theme="light"] #anRate, [data-theme="light"] #progPct { color: #047857 !important; }
+    [data-theme="light"] .dest-chip.active { background: #ecfdf5; border-color: #059669; }
+    [data-theme="light"] .sys-mode-card.active { background: #eff6ff; border-color: #2563eb; }
+    [data-theme="light"] .mode-opt.active { background: #ecfdf5; border-color: #059669; }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -64,39 +80,44 @@
       position: sticky; top: 0; z-index: 30;
       backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
       display: flex; align-items: center; justify-content: space-between;
-      gap: 12px; padding: 13px 22px; background: var(--topbar-bg);
-      border-bottom: 1px solid var(--border); flex-wrap: wrap;
+      gap: 10px; padding: 10px 20px; background: var(--topbar-bg);
+      border-bottom: 1px solid var(--border); flex-wrap: nowrap;
     }
-    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .brand-logo {
-      width: 36px; height: 36px; border-radius: 10px;
+      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
       background: linear-gradient(135deg, var(--green), var(--blue));
-      display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #fff;
+      display: grid; place-items: center; font-weight: 800; font-size: 17px; color: #fff;
     }
-    .brand h1 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
-    .brand small { color: var(--muted); display: block; font-size: 12px; }
-    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand h1 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .brand small { color: var(--muted); display: block; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 440px; }
+    .top-actions { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; flex-shrink: 0; }
+    @media (max-width: 960px) {
+      .topbar { flex-wrap: wrap; }
+      .top-actions { flex-wrap: wrap; }
+      .brand small { max-width: 100%; white-space: normal; }
+    }
     .pill {
-      padding: 5px 10px; border-radius: 999px; font-size: 12px;
+      padding: 4px 9px; border-radius: 999px; font-size: 11.5px; white-space: nowrap;
       background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
     }
     .pill b { color: var(--text); }
-    .wrap { max-width: 1340px; margin: 20px auto; padding: 0 18px 40px; }
+    .wrap { max-width: 1340px; margin: 18px auto; padding: 0 18px 40px; }
     .btn {
       border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
+      padding: 8px 13px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 13px;
       display: inline-flex; align-items: center; gap: 6px; transition: .15s;
       white-space: nowrap; flex-shrink: 0;
     }
-    .btn:hover { filter: brightness(1.1); }
+    .btn:hover { filter: brightness(1.08); }
     .btn:not(:disabled):active { transform: translateY(1px); }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
-    .btn-icon { padding: 8px 10px; }
-    .btn-primary { background: var(--blue); border-color: var(--blue-d); color: #fff; }
-    .btn-green { background: var(--green); border-color: var(--green-d); color: #04130d; }
-    .btn-amber { background: var(--amber); border-color: #d97706; color: #1a1102; }
-    .btn-purple { background: var(--purple); border-color: #7c3aed; color: #fff; }
-    .btn-red { background: var(--red); border-color: #dc2626; color: #fff; }
+    .btn-icon { padding: 8px 10px; height: 38px; justify-content: center; }
+    .btn-primary { background: var(--blue-d); border-color: #1d4ed8; color: #fff; }
+    .btn-green { background: var(--green-btn); border-color: #047857; color: #fff; }
+    .btn-amber { background: var(--amber-btn); border-color: #b45309; color: #fff; }
+    .btn-purple { background: #7c3aed; border-color: #6d28d9; color: #fff; }
+    .btn-red, .btn-danger { background: #dc2626; border-color: #b91c1c; color: #fff; }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
     .card {
       background: var(--panel); border: 1px solid var(--border);
@@ -131,24 +152,40 @@
       transition: transform .22s ease, background .15s ease, color .15s ease;
     }
     .swap-btn:hover { background: var(--blue); color: #fff; transform: rotate(180deg); }
-    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    label {
+      font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     input, select, textarea {
       width: 100%; background: var(--bg); color: var(--text);
-      border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-size: 13px;
+      border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; font-size: 13px;
       font-family: inherit;
     }
-    input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; accent-color: var(--green); flex-shrink: 0; }
+    input:not([type="checkbox"]):not([type="radio"]), select { height: 38px; line-height: 1.25; }
+    select { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+    input:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
+    input[type="checkbox"], input[type="radio"] { width: auto; height: auto; padding: 0; accent-color: var(--green); flex-shrink: 0; }
     input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); }
+    .pw-wrap { position: relative; display: flex; align-items: center; }
+    .pw-wrap input { padding-right: 36px; }
+    .pw-eye {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      background: transparent; border: none; color: var(--muted); cursor: pointer;
+      padding: 4px 6px; font-size: 14px; line-height: 1; border-radius: 5px;
+    }
+    .pw-eye:hover { color: var(--text); background: var(--code-bg); }
     .row { display: flex; gap: 8px; align-items: center; }
     .chk-row {
       display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text);
       background: var(--panel-2); border: 1px solid var(--border); padding: 6px 10px;
       border-radius: 8px; cursor: pointer; user-select: none; margin: 0;
+      white-space: nowrap; overflow: visible;
     }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 5px; }
     .chip {
-      font-size: 11px; padding: 4px 8px; border-radius: 999px; cursor: pointer;
+      font-size: 11px; padding: 3px 9px; border-radius: 999px; cursor: pointer;
       background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+      transition: border-color .15s, color .15s;
     }
     .chip:hover { border-color: var(--blue); color: var(--text); }
     .chip-static { cursor: default; }
@@ -180,23 +217,27 @@
     .mode-opt small { color: var(--muted); font-size: 11px; }
     .action-bar {
       display: flex; align-items: center; justify-content: space-between;
-      gap: 10px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+      gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
     }
+    .action-save-group { display: flex; align-items: center; gap: 8px; flex: 1 1 320px; justify-content: flex-end; }
+    .action-save-group input { min-width: 230px; max-width: 300px; flex: 1 1 230px; }
     .extra-opts { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-top: 10px; align-items: end; }
-    .grid-snaps-top { grid-template-columns: 2fr 2fr 1.1fr 1.2fr; }
-    .grid-snaps-mid { grid-template-columns: 2fr 1fr 1fr; }
-    .grid-mount { grid-template-columns: 1.1fr 1fr 2fr auto; }
-    .grid-dedupe { grid-template-columns: 1.1fr 1.4fr 1.2fr auto; }
+    .grid-snaps-top { grid-template-columns: 1.8fr 1.8fr 1fr 1.2fr; }
+    .grid-snaps-mid { grid-template-columns: 2fr 1.1fr 1fr; }
+    .grid-mount { grid-template-columns: 1.2fr 0.9fr 1.9fr auto; }
+    .grid-dedupe { grid-template-columns: 1.2fr 1.3fr 1.3fr auto; }
     .grid-ub { grid-template-columns: 1.6fr 1fr 1fr 2fr; }
     .grid-adv-1 { grid-template-columns: 2fr 1fr 1fr 1fr; }
-    .grid-adv-2 { grid-template-columns: 1fr 1fr 2fr 2fr; }
+    .grid-adv-2 { grid-template-columns: 1fr 1.1fr 1.9fr 1.9fr; }
+    .grid-sys-basic { display: grid; grid-template-columns: 2fr 1.2fr 1.2fr 1.3fr; gap: 10px; align-items: end; }
+    .grid-sys-adv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; align-items: end; margin-top: 10px; }
     @media (max-width: 980px) {
-      .grid-snaps-top, .grid-mount, .grid-dedupe, .grid-ub, .grid-adv-1, .grid-adv-2 {
+      .grid-snaps-top, .grid-mount, .grid-dedupe, .grid-ub, .grid-adv-1, .grid-adv-2, .grid-sys-basic, .grid-sys-adv {
         grid-template-columns: repeat(2, 1fr);
       }
     }
     @media (max-width: 720px) {
-      .extra-opts, .grid-snaps-top, .grid-snaps-mid, .grid-mount, .grid-dedupe, .grid-ub, .grid-adv-1, .grid-adv-2 {
+      .extra-opts, .grid-snaps-top, .grid-snaps-mid, .grid-mount, .grid-dedupe, .grid-ub, .grid-adv-1, .grid-adv-2, .grid-sys-basic, .grid-sys-adv {
         grid-template-columns: 1fr;
       }
     }
@@ -229,14 +270,14 @@
       display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     }
     .stat-grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-      gap: 8px; margin: 10px 0 12px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 10px; margin: 10px 0 12px;
     }
     .stat-box {
       background: var(--panel-2); border: 1px solid var(--border);
-      border-radius: 10px; padding: 9px 11px;
+      border-radius: 10px; padding: 10px 12px;
     }
-    .stat-box small { display: block; color: var(--muted); font-size: 11px; }
+    .stat-box small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .stat-box b { font-size: 15px; color: var(--text); }
     .active-file-row {
       background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
@@ -244,20 +285,31 @@
     }
     .log-box {
       background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
-      padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; color: #cbd5e1;
+      padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; color: var(--log-text);
     }
     .accounts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
     .acc-card {
       background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px;
       padding: 12px; display: flex; flex-direction: column; gap: 6px;
     }
-    .acc-type { font-size: 11px; color: #93c5fd; text-transform: uppercase; font-weight: 700; }
+    .acc-type { font-size: 11px; color: var(--info-text); text-transform: uppercase; font-weight: 700; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-size: 12px; font-weight: 600; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .col-nowrap { white-space: nowrap; }
+    .path-stack { display: flex; flex-direction: column; gap: 3px; font-size: 12px; min-width: 220px; }
+    .path-stack-row { display: flex; align-items: center; gap: 5px; word-break: break-all; }
+    .path-arrow { color: var(--muted); font-size: 11px; font-weight: 700; flex-shrink: 0; }
+    .empty-state {
+      text-align: center; padding: 26px 16px !important; color: var(--muted);
+    }
+    .empty-state-icon { font-size: 22px; display: block; margin-bottom: 6px; opacity: .85; }
+    .empty-state-title { color: var(--text); font-weight: 600; font-size: 13px; margin-bottom: 3px; }
+    .empty-state-hint { font-size: 12px; color: var(--muted); }
     .tag {
       display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
+      background: rgba(148,163,184,.16); color: var(--muted); white-space: nowrap;
     }
     .tag-ok { background: rgba(16,185,129,.18); color: #6ee7b7; }
     .tag-err { background: rgba(239,68,68,.18); color: #fca5a5; }
@@ -271,7 +323,17 @@
       transition: background .15s ease, color .15s ease, border-color .15s ease;
     }
     .tab:hover:not(.active) { border-color: var(--blue); color: var(--text); }
-    .tab.active { background: var(--blue); border-color: var(--blue-d); color: #fff; }
+    .tab.active { background: var(--blue-d); border-color: #1d4ed8; color: #fff; }
+    .sub-tabs {
+      display: inline-flex; gap: 4px; padding: 4px; border-radius: 10px;
+      background: var(--panel-2); border: 1px solid var(--border); margin-bottom: 14px; flex-wrap: wrap;
+    }
+    .sub-tab {
+      padding: 6px 13px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+      color: var(--muted); background: transparent; border: 1px solid transparent; transition: .15s;
+    }
+    .sub-tab:hover:not(.active) { color: var(--text); background: var(--code-bg); }
+    .sub-tab.active { background: var(--panel); color: var(--text); border-color: var(--border); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
     .modal-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
     .modal-tabs .tab { padding: 7px 11px; font-size: 12.5px; }
     @keyframes modalIn {
@@ -324,7 +386,7 @@
     .toast.toast-err { border-color: var(--red); }
     .toast.toast-warn { border-color: var(--amber); }
 
-    /* Hasleo / Rescuezilla Visual System & Disk Backup UI */
+    /* Native Visual System & Disk Backup UI */
     .sys-mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px; }
     .sys-mode-card {
       background: var(--panel-2); border: 2px solid var(--border); border-radius: 12px;
@@ -335,15 +397,20 @@
     .sys-mode-title { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
     .sys-mode-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
     .disk-card {
-      background: var(--panel-2); border: 2px solid var(--border); border-radius: 12px;
-      padding: 14px; margin-bottom: 12px; transition: border-color .15s ease;
+      background: var(--panel-2); border: 1.5px solid var(--border); border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 10px; transition: border-color .15s ease, background .15s ease;
     }
-    .disk-card.selected-disk { border-color: var(--blue); }
+    .disk-card.selected-disk { border: 2px solid var(--blue); }
+    .disk-card.compact-disk { padding: 10px 14px; cursor: pointer; }
+    .disk-card.compact-disk:hover { border-color: var(--blue); }
     .disk-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .disk-card.compact-disk .disk-head { margin-bottom: 6px; }
     .disk-bar {
       display: flex; width: 100%; height: 22px; border-radius: 7px; overflow: hidden;
       background: var(--bg); border: 1px solid var(--border); margin-bottom: 10px;
     }
+    .disk-card.compact-disk .disk-bar { height: 10px; margin-bottom: 0; }
+    .disk-card.compact-disk .disk-seg { font-size: 0; min-width: 12px; }
     .disk-seg {
       display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700;
       color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 5px;
@@ -363,8 +430,17 @@
     }
     .dest-chip:hover { border-color: var(--green); }
     .dest-chip.active { border-color: var(--green); background: rgba(16,185,129,.14); }
+    .space-estimate-bar {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      padding: 9px 13px; border-radius: 9px; font-size: 12.5px; margin-bottom: 12px;
+      background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .space-estimate-bar.space-ok { border-color: rgba(16,185,129,.45); }
+    .space-estimate-bar.space-warn { border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.08); }
+    .space-estimate-bar.space-err { border-color: rgba(239,68,68,.55); background: rgba(239,68,68,.08); }
+    .dest-free { color: var(--ok-text); font-weight: 700; }
     .sys-log-box {
-      background: #070d19; color: #cbd5e1; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--log-bg); color: var(--log-text); border: 1px solid var(--border); border-radius: 8px;
       padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
       max-height: 220px; overflow: auto; white-space: pre-wrap; margin-top: 10px;
     }
@@ -399,8 +475,8 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.14.1</span></h1>
-        <small>Visual Dual-Pane Sync • System &amp; Disk Backup (EFI + OS) • Snapshots • 70+ Clouds</small>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.15.0</span></h1>
+        <small>Dual-Pane Sync • System &amp; Disk Backup • Snapshots • 70+ Clouds</small>
       </div>
     </div>
     <div class="top-actions">
@@ -408,7 +484,7 @@
       <span class="pill">Accounts: <b id="accCount">0</b></span>
       <button class="btn btn-sm" id="themeToggleBtn" title="Switch Light / Dark Theme" onclick="toggleTheme()">☀️ Light</button>
       <button class="btn btn-sm" onclick="openAlertsModal()">🔔 Alerts</button>
-      <button class="btn btn-primary" onclick="openAccountModal()">+ Connect Account / Cloud / PC</button>
+      <button class="btn btn-sm btn-primary" onclick="openAccountModal()">+ Connect Cloud / PC</button>
       <button class="btn btn-sm" id="logoutBtn" style="display:none;" onclick="doLogout()">Logout</button>
     </div>
   </div>
@@ -439,7 +515,7 @@
         <div class="pane">
           <div class="pane-head">
             <span class="pane-badge badge-src">LEFT — SOURCE (From)</span>
-            <button class="btn btn-sm" onclick="openAccountModal()">+ Add Account</button>
+            <button class="btn btn-sm" onclick="openAccountModal()" title="Connect a Cloud Account, NAS, or Remote PC">+ Connect</button>
           </div>
           <div>
             <label>Account / Location</label>
@@ -448,7 +524,7 @@
           <div>
             <label>Folder Path</label>
             <div class="row">
-              <input id="srcPath" value="" placeholder="Click Browse to pick a local or cloud folder" />
+              <input id="srcPath" value="" placeholder="Pick local or cloud folder..." />
               <button class="btn" onclick="openBrowser('src')">📁 Browse</button>
             </div>
           </div>
@@ -457,15 +533,15 @@
 
         <!-- CENTER DIRECTION & SWAP -->
         <div class="swap-col">
-          <button class="swap-btn" id="swapBtn" title="Click to swap Left &amp; Right" onclick="swapSides()">→</button>
-          <div class="dir-indicator" id="dirIndicator">COPY</div>
+          <button class="swap-btn" id="swapBtn" title="Swap Left &amp; Right folders" onclick="swapSides()">⇄</button>
+          <div class="dir-indicator" id="dirIndicator">COPY →</div>
         </div>
 
         <!-- RIGHT PANE (DESTINATION) -->
         <div class="pane">
           <div class="pane-head">
             <span class="pane-badge badge-dst">RIGHT — DESTINATION (To)</span>
-            <button class="btn btn-sm" onclick="openAccountModal()">+ Connect Cloud / PC</button>
+            <button class="btn btn-sm" onclick="openAccountModal()" title="Connect a Cloud Account, NAS, or Remote PC">+ Connect</button>
           </div>
           <div>
             <label>Account / Location</label>
@@ -474,7 +550,7 @@
           <div>
             <label>Folder Path</label>
             <div class="row">
-              <input id="dstPath" value="" placeholder="Click Browse or connect OneDrive / Google Drive / Remote PC" />
+              <input id="dstPath" value="" placeholder="Pick destination folder or cloud..." />
               <button class="btn" onclick="openBrowser('dst')">📁 Browse</button>
             </div>
           </div>
@@ -504,7 +580,7 @@
 
       <!-- CLEAN COLLAPSIBLE SYNC OPTIONS (KEEPS MAIN SCREEN SIMPLE & CALM) -->
       <details id="syncOptionsDetails" style="margin-top:8px; background:var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
-        <summary style="cursor:pointer; font-size:12.5px; font-weight:600; color:#93c5fd; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:600; color:var(--info-text); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
           <span>⚙️ Sync Options, Schedule, Versioning, Filters &amp; Hooks</span>
           <span id="activeOptsSummary" style="font-size:11.5px; color:var(--muted); font-weight:500;">Default: Manual • 4 Parallel Transfers</span>
         </summary>
@@ -534,11 +610,11 @@
         <div class="row" style="margin-top:10px; flex-wrap:wrap;">
           <label class="chk-row" title="Archives overwritten or deleted destination files into <dest>_versions/YYYY-MM-DD_HHMMSS instead of permanently deleting them">
             <input type="checkbox" id="keepVersionsChk" onchange="updateOptsSummary()" />
-            ♻️ Keep Old Versions (<code>_versions</code>)
+            <span>♻️ Keep Old Versions (<code>_versions</code>)</span>
           </label>
           <label class="chk-row" title="Compares file hash checksums instead of only modified timestamp and size">
             <input type="checkbox" id="checksumChk" onchange="updateOptsSummary()" />
-            ✓ Verify Checksum (Hash Integrity)
+            <span>🛡️ Verify Checksum (Hash Integrity)</span>
           </label>
         </div>
 
@@ -566,8 +642,8 @@
             <input id="transfersInput" type="number" min="1" max="16" value="4" onchange="updateOptsSummary()" />
           </div>
           <div>
-            <label>Version Retention (Days, 0=Forever)</label>
-            <input id="retentionDaysInput" type="number" min="0" max="3650" value="0" onchange="updateOptsSummary()" />
+            <label title="Number of days to keep archived versions (0 = forever)">Version Retention (Days)</label>
+            <input id="retentionDaysInput" type="number" min="0" max="3650" value="0" title="0 = Keep forever" onchange="updateOptsSummary()" />
           </div>
           <div>
             <label>Pre-Backup Hook Command (optional)</label>
@@ -582,13 +658,13 @@
 
       <div class="action-bar">
         <div class="row" style="flex-wrap:wrap;">
-          <button class="btn btn-amber" id="compareBtn" onclick="runCompare()">🔍 Compare (Preview)</button>
+          <button class="btn btn-amber" id="compareBtn" onclick="runCompare()">🔍 Compare</button>
           <button class="btn btn-green" id="startBtn" onclick="startSmartSync()">▶ Start Backup / Sync</button>
-          <button class="btn btn-purple" onclick="addToBatchQueue()">➕ Add Folder Pair</button>
+          <button class="btn btn-purple" onclick="addToBatchQueue()">➕ Add Pair</button>
           <button class="btn" id="verifyBtn" onclick="verifyCurrentPair()">🛡️ Verify</button>
         </div>
-        <div class="row" style="flex-wrap:wrap;">
-          <input id="profileNameInput" style="width:210px;" placeholder="Job name (e.g. Docs → OneDrive)" />
+        <div class="action-save-group">
+          <input id="profileNameInput" placeholder="Job name (e.g. Docs → Cloud)" />
           <button class="btn btn-primary" onclick="saveProfile()">💾 Save Job</button>
         </div>
       </div>
@@ -621,7 +697,7 @@
         <!-- OVERALL BATCH PROGRESS -->
         <div class="row" style="justify-content:space-between; font-size:13px; flex-wrap:wrap;">
           <span id="progStats">Starting...</span>
-          <b id="progPct" style="font-size:16px; color:#6ee7b7;">0%</b>
+          <b id="progPct" style="font-size:16px; color:var(--ok-text);">0%</b>
         </div>
         <div class="progress-bar-bg"><div id="progBar" class="progress-bar-fill"></div></div>
 
@@ -665,7 +741,7 @@
         <span>☁️ Connected Cloud Accounts, Encrypted Vaults &amp; Remote PCs</span>
         <div class="row">
           <button class="btn btn-sm" onclick="checkLocalSpace()">💾 Local Disk Space</button>
-          <button class="btn btn-sm btn-primary" onclick="openAccountModal()">+ Connect New</button>
+          <button class="btn btn-sm btn-primary" onclick="openAccountModal()">+ Add Account</button>
         </div>
       </div>
       <div id="localQuotaBar" style="display:none; margin-bottom:10px; padding:9px 12px; background:var(--panel-2); border:1px solid var(--border); border-radius:9px; font-size:12px;"></div>
@@ -675,12 +751,12 @@
     <!-- SAVED JOBS & RUN HISTORY -->
     <div class="card">
       <div class="card-title" style="margin-bottom:8px;">
-        <div class="tabs" style="margin-bottom:0;">
-          <div class="tab active" id="tabProfiles" onclick="switchBottomTab('profiles')">📋 Saved Backup Jobs</div>
-          <div class="tab" id="tabHistory" onclick="switchBottomTab('history')">🕒 Run History</div>
+        <div class="sub-tabs" style="margin-bottom:0;">
+          <div class="sub-tab active" id="tabProfiles" onclick="switchBottomTab('profiles')">📋 Saved Backup Jobs</div>
+          <div class="sub-tab" id="tabHistory" onclick="switchBottomTab('history')">🕒 Run History</div>
         </div>
         <div class="row" style="flex-wrap:wrap;">
-          <input id="jobsFilterInput" style="width:190px; padding:6px 10px;" placeholder="🔍 Filter jobs / history..." oninput="filterBottomTables()" />
+          <input id="jobsFilterInput" style="width:200px; height:32px; padding:4px 10px;" placeholder="🔍 Filter jobs / history..." oninput="filterBottomTables()" />
           <button class="btn btn-sm" onclick="exportProfiles()" title="Export all saved jobs as one JSON backup">⬇ Export All (.json)</button>
           <button class="btn btn-sm btn-primary" onclick="document.getElementById('importFileInp').click()" title="Import a single .csisync task file or bulk .json export">⬆ Import (.csisync / .json)</button>
           <input type="file" id="importFileInp" accept=".csisync,.json,application/json" style="display:none;" onchange="importProfilesFile(this)" />
@@ -736,8 +812,11 @@
             <input id="snapLabel" value="Daily Snapshot" />
           </div>
           <div>
-            <label>🔐 Password (AES-256-GCM, optional)</label>
-            <input id="snapPassword" type="password" placeholder="Blank = unencrypted" />
+            <label title="Optional AES-256-GCM encryption password">🔐 AES-256 Password (Optional)</label>
+            <div class="pw-wrap">
+              <input id="snapPassword" type="password" placeholder="Blank = unencrypted" />
+              <button type="button" class="pw-eye" title="Show / Hide Password" onclick="togglePwVis('snapPassword', this)">👁️</button>
+            </div>
           </div>
         </div>
         <div class="extra-opts grid-snaps-mid">
@@ -746,12 +825,12 @@
             <input id="snapExcludes" placeholder="e.g. *.tmp, node_modules, .git" />
           </div>
           <div>
-            <label>Optional: Mirror Repo to Cloud</label>
-            <select id="snapCloudRemote"></select>
+            <label>Mirror Repo to Cloud (optional)</label>
+            <select id="snapCloudRemote" onchange="toggleSnapCloudPath()"></select>
           </div>
           <div>
-            <label>Cloud Repo Folder (optional)</label>
-            <input id="snapCloudPath" placeholder="CSI_Snapshots" />
+            <label>Cloud Repo Folder</label>
+            <input id="snapCloudPath" placeholder="Select cloud account first" disabled />
           </div>
         </div>
         <div class="row" style="margin-top:12px; justify-content:space-between; flex-wrap:wrap; gap:10px;">
@@ -778,7 +857,7 @@
       <div class="card">
         <div class="card-title">
           <span>🕒 Saved Point-in-Time Snapshots</span>
-          <span id="snapRepoStats" style="font-size:12px; color:var(--muted);">Enter a Repository Folder above and click Load</span>
+          <span id="snapRepoStats" style="font-size:12px; color:var(--muted);">Enter a Repository Folder above and click Load Repo</span>
         </div>
         <div style="overflow:auto;">
           <table>
@@ -786,7 +865,7 @@
               <tr><th>Snapshot ID / Label</th><th>Time</th><th>Source</th><th>Files</th><th>Raw Size</th><th>Space Saved</th><th>Actions</th></tr>
             </thead>
             <tbody id="snapshotsBody">
-              <tr><td colspan="7" style="color:var(--muted);">No snapshots loaded yet.</td></tr>
+              <tr><td colspan="7" class="empty-state"><span class="empty-state-icon">🗄️</span><div class="empty-state-title">No snapshots loaded yet</div><div class="empty-state-hint">Enter a Repository Folder above and click <b>Load Repo</b> or create your first snapshot.</div></td></tr>
             </tbody>
           </table>
         </div>
@@ -802,10 +881,10 @@
         </div>
         <div class="stat-grid" id="analyticsGrid">
           <div class="stat-box"><small>Total Backup Runs</small><b id="anRuns">0</b></div>
-          <div class="stat-box"><small>Success Rate</small><b id="anRate" style="color:#6ee7b7;">100%</b></div>
+          <div class="stat-box"><small>Success Rate</small><b id="anRate" style="color:var(--ok-text);">100%</b></div>
           <div class="stat-box"><small>Total Data Backed Up</small><b id="anBytes">0 B</b></div>
           <div class="stat-box"><small>Total Files Synced</small><b id="anFiles">0</b></div>
-          <div class="stat-box"><small>Scheduled / Real-Time Jobs</small><b id="anSched">0 / 0</b></div>
+          <div class="stat-box"><small title="Scheduled / Real-Time Jobs">Scheduled / Live Jobs</small><b id="anSched">0 / 0</b></div>
           <div class="stat-box"><small>Active Cloud Mounts</small><b id="anMounts">0</b></div>
         </div>
       </div>
@@ -833,13 +912,13 @@
           </div>
           <div style="display:flex; align-items:flex-end; gap:8px;">
             <label class="chk-row" style="height:38px;"><input type="checkbox" id="mntReadOnly" /> Read-Only</label>
-            <button class="btn btn-green" onclick="startCloudMount()">💿 Mount</button>
+            <button class="btn btn-green" style="height:38px;" onclick="startCloudMount()">💿 Mount</button>
           </div>
         </div>
         <div style="overflow:auto; margin-top:12px;">
           <table>
             <thead><tr><th>Remote</th><th>Local Mount Point</th><th>Mode</th><th>Status</th><th>Action</th></tr></thead>
-            <tbody id="mountsBody"><tr><td colspan="5" style="color:var(--muted);">No active cloud mounts.</td></tr></tbody>
+            <tbody id="mountsBody"><tr><td colspan="5" class="empty-state"><span class="empty-state-icon">💿</span><div class="empty-state-title">No active cloud mounts</div><div class="empty-state-hint">Pick a connected cloud account and a local folder above to mount it as a drive.</div></td></tr></tbody>
           </table>
         </div>
       </div>
@@ -864,7 +943,7 @@
           <div>
             <label>Resolution Mode</label>
             <select id="dedupeMode">
-              <option value="newest">Keep Newest (delete older duplicates)</option>
+              <option value="newest">Keep Newest (delete older)</option>
               <option value="oldest">Keep Oldest</option>
               <option value="largest">Keep Largest</option>
               <option value="rename">Rename Duplicates (safe)</option>
@@ -873,25 +952,25 @@
           </div>
           <div style="display:flex; align-items:flex-end; gap:8px;">
             <label class="chk-row" style="height:38px;"><input type="checkbox" id="dedupeDryRun" checked /> Dry-Run</label>
-            <button class="btn btn-amber" onclick="runCloudDedupe()">🔁 Run Dedupe</button>
+            <button class="btn btn-amber" style="height:38px;" onclick="runCloudDedupe()">🔁 Run Dedupe</button>
           </div>
         </div>
         <div id="dedupeOutput" class="log-box" style="display:none; margin-top:10px;"></div>
       </div>
     </div><!-- /toolsWorkspace -->
 
-    <!-- SYSTEM, DISK & PARTITION BACKUP WORKSPACE (HASLEO / RESCUEZILLA STYLE + URBACKUP) -->
+    <!-- SYSTEM, DISK & PARTITION BACKUP WORKSPACE -->
     <div id="osWorkspace" style="display:none;">
-      <div class="tabs" style="margin-bottom:14px;">
-        <div class="tab active" id="osSubLocal" onclick="switchOsSubTab('local')">💿 This Computer — System, Disk &amp; Partition Backup</div>
-        <div class="tab" id="osSubUrBackup" onclick="switchOsSubTab('urbackup')">🌐 Multi-PC Network Server (UrBackup)</div>
+      <div class="sub-tabs">
+        <div class="sub-tab active" id="osSubLocal" onclick="switchOsSubTab('local')">💿 This Computer — System, Disk &amp; Partition Backup</div>
+        <div class="sub-tab" id="osSubUrBackup" onclick="switchOsSubTab('urbackup')">🌐 Multi-PC Network Server (UrBackup)</div>
       </div>
 
       <!-- LOCAL SYSTEM / DISK / PARTITION WIZARD -->
       <div id="osLocalPane">
         <div class="card">
           <div class="card-title">
-            <span>💿 System, Disk &amp; Partition Backup <span class="tag tag-ok">Hasleo / Rescuezilla Style</span></span>
+            <span>💿 System, Disk &amp; Partition Backup <span class="tag tag-ok">EFI + OS • AES-256 • Incremental</span></span>
             <div class="row">
               <span id="sysPrivBadge" class="tag tag-run">SCANNING DISKS...</span>
               <button class="btn btn-sm btn-primary" onclick="openRestoreWizard('')">🔄 Restore Backup</button>
@@ -911,7 +990,7 @@
             </div>
             <div class="sys-mode-card" id="sysModeDisk" onclick="selectSysMode('disk')">
               <div class="sys-mode-title">💽 Full Disk Backup</div>
-              <div class="sys-mode-desc">Backs up <b>every partition</b> on the selected physical drive + partition table (Rescuezilla whole-disk style).</div>
+              <div class="sys-mode-desc">Backs up <b>every partition</b> on the selected physical drive + partition table (complete whole-disk image).</div>
             </div>
             <div class="sys-mode-card" id="sysModePartition" onclick="selectSysMode('partition')">
               <div class="sys-mode-title">🧩 Partition Backup</div>
@@ -922,7 +1001,7 @@
           <!-- STEP 2: VISUAL DISK & PARTITION SELECTOR -->
           <div class="row" style="justify-content:space-between; margin:14px 0 8px; flex-wrap:wrap;">
             <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase;">Step ② — Select Source Drive &amp; Partitions</div>
-            <div id="sysSelectionSummary" style="font-size:12.5px; color:#93c5fd; font-weight:600;"></div>
+            <div id="sysSelectionSummary" style="font-size:12.5px; color:var(--info-text); font-weight:600;"></div>
           </div>
           <div id="sysDisksContainer">
             <div style="padding:16px; text-align:center; color:var(--muted);">Detecting physical drives and partitions...</div>
@@ -931,12 +1010,13 @@
           <!-- STEP 3: DESTINATION & START -->
           <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; margin:16px 0 8px;">Step ③ — Choose Destination Drive &amp; Start Backup</div>
           <div id="sysDestChips" class="dest-chips"></div>
+          <div id="sysSpaceEstimate" class="space-estimate-bar" style="display:none;"></div>
 
-          <div class="extra-opts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
-            <div style="grid-column: span 2;">
+          <div class="grid-sys-basic">
+            <div>
               <label>Destination Folder (Different Drive / USB / NAS)</label>
               <div class="row">
-                <input id="sysDestDir" placeholder="/mnt/480/CSI-System-Backups" />
+                <input id="sysDestDir" placeholder="/mnt/480/CSI-System-Backups" oninput="updateSysSpaceEstimate()" />
                 <button class="btn btn-icon" title="Browse Destination Folder" onclick="openBrowserForInput('sysDestDir', 'local')">📁</button>
               </div>
             </div>
@@ -945,76 +1025,89 @@
               <input id="sysBackupName" placeholder="e.g. Ryzen-Mint-System" />
             </div>
             <div>
-              <label>Backup Type (Full / Incremental)</label>
-              <select id="sysBackupType">
-                <option value="incremental" selected>⚡ Incremental (Auto-Full 1st Run)</option>
-                <option value="full">📦 Full Backup (Standalone)</option>
+              <label>Backup Mode</label>
+              <select id="sysBackupType" onchange="updateSysAdvSummary()">
+                <option value="incremental" selected>⚡ Incremental (Auto-Full)</option>
+                <option value="full">📦 Full (Standalone)</option>
               </select>
             </div>
             <div>
-              <label>Imaging Engine</label>
-              <select id="sysEngine">
-                <option value="smart" selected>⚡ Smart Live Snapshot (Btrfs/EFI)</option>
-                <option value="raw">💿 Raw Sector Image (dd)</option>
-              </select>
-            </div>
-            <div>
-              <label>Compression</label>
-              <select id="sysCompression">
-                <option value="zstd" selected>ZSTD (Fastest &amp; Best Ratio)</option>
-                <option value="gzip">GZIP (Universal .gz)</option>
-                <option value="none">None (Uncompressed Raw)</option>
-              </select>
-            </div>
-            <div>
-              <label>🔒 AES-256-GCM Encryption Password (Optional)</label>
-              <input id="sysEncryptPass" type="password" placeholder="Leave blank for unencrypted" autocomplete="new-password" />
-            </div>
-            <div>
-              <label>⏰ Automated Schedule</label>
-              <select id="sysScheduleFreq" onchange="toggleSysScheduleFields()">
-                <option value="daily" selected>Daily (Automated)</option>
-                <option value="weekly">Weekly (Automated)</option>
-                <option value="monthly">Monthly (Automated)</option>
-                <option value="every_12h">Every 12 Hours</option>
-                <option value="every_6h">Every 6 Hours</option>
-              </select>
-            </div>
-            <div id="sysSchedTimeWrap">
-              <label>Run Time (Local)</label>
-              <input id="sysScheduleTime" type="time" value="02:00" />
-            </div>
-            <div id="sysSchedDowWrap" style="display:none;">
-              <label>Day of Week</label>
-              <select id="sysScheduleDow">
-                <option value="6" selected>Sunday</option>
-                <option value="0">Monday</option>
-                <option value="1">Tuesday</option>
-                <option value="2">Wednesday</option>
-                <option value="3">Thursday</option>
-                <option value="4">Friday</option>
-                <option value="5">Saturday</option>
-              </select>
-            </div>
-            <div id="sysSchedDomWrap" style="display:none;">
-              <label>Day of Month (1–28)</label>
-              <input id="sysScheduleDom" type="number" min="1" max="28" value="1" />
-            </div>
-            <div>
-              <label>Retention (Keep Last N Backups)</label>
-              <input id="sysKeepLast" type="number" min="0" max="100" value="5" title="0 = keep all backups" />
+              <label title="Optional AES-256-GCM encryption password">🔒 AES-256 Password (Optional)</label>
+              <div class="pw-wrap">
+                <input id="sysEncryptPass" type="password" placeholder="Blank = unencrypted" autocomplete="new-password" oninput="updateSysAdvSummary()" />
+                <button type="button" class="pw-eye" title="Show / Hide Password" onclick="togglePwVis('sysEncryptPass', this)">👁️</button>
+              </div>
             </div>
           </div>
 
-          <div class="row" style="margin-top:14px; justify-content:space-between; flex-wrap:wrap; gap:10px;">
-            <div class="row" style="gap:16px; flex-wrap:wrap;">
-              <label class="chk-row"><input type="checkbox" id="sysVerifySha" checked /> ✓ Generate SHA-256 Checksums</label>
-              <label class="chk-row"><input type="checkbox" id="sysIncludeSwap" onchange="renderSystemDisks()" /> Include Swap Partition</label>
+          <!-- COLLAPSIBLE ADVANCED ENGINE & SCHEDULE OPTIONS -->
+          <details id="sysAdvancedDetails" style="margin-top:12px; background:var(--panel-2); border:1px solid var(--border); border-radius:10px; padding:10px 12px;">
+            <summary style="cursor:pointer; font-size:12.5px; font-weight:600; color:var(--info-text); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+              <span>⚙️ Advanced Imaging, Compression &amp; Automated Schedule Options</span>
+              <span id="sysAdvSummary" style="font-size:11.5px; color:var(--muted); font-weight:500;">Smart Btrfs/EFI • ZSTD • Daily @ 02:00 • Keep 5</span>
+            </summary>
+
+            <div class="grid-sys-adv">
+              <div>
+                <label>Imaging Engine</label>
+                <select id="sysEngine" onchange="updateSysAdvSummary()">
+                  <option value="smart" selected>⚡ Smart Live (Btrfs/EFI)</option>
+                  <option value="raw">💿 Raw Sector (dd)</option>
+                </select>
+              </div>
+              <div>
+                <label>Compression</label>
+                <select id="sysCompression" onchange="updateSysAdvSummary(); updateSysSpaceEstimate()">
+                  <option value="zstd" selected>ZSTD (Recommended)</option>
+                  <option value="gzip">GZIP (.gz Universal)</option>
+                  <option value="none">None (Raw Uncompressed)</option>
+                </select>
+              </div>
+              <div>
+                <label title="0 = keep all backups">Retention (Keep Last N)</label>
+                <input id="sysKeepLast" type="number" min="0" max="100" value="5" title="0 = keep all backups" onchange="updateSysAdvSummary()" />
+              </div>
+              <div>
+                <label>⏰ Automated Schedule</label>
+                <select id="sysScheduleFreq" onchange="toggleSysScheduleFields(); updateSysAdvSummary()">
+                  <option value="daily" selected>Daily (Automated)</option>
+                  <option value="weekly">Weekly (Automated)</option>
+                  <option value="monthly">Monthly (Automated)</option>
+                  <option value="every_12h">Every 12 Hours</option>
+                  <option value="every_6h">Every 6 Hours</option>
+                </select>
+              </div>
+              <div id="sysSchedTimeWrap">
+                <label>Run Time (Local)</label>
+                <input id="sysScheduleTime" type="time" value="02:00" onchange="updateSysAdvSummary()" />
+              </div>
+              <div id="sysSchedDowWrap" style="display:none;">
+                <label>Day of Week</label>
+                <select id="sysScheduleDow" onchange="updateSysAdvSummary()">
+                  <option value="6" selected>Sunday</option>
+                  <option value="0">Monday</option>
+                  <option value="1">Tuesday</option>
+                  <option value="2">Wednesday</option>
+                  <option value="3">Thursday</option>
+                  <option value="4">Friday</option>
+                  <option value="5">Saturday</option>
+                </select>
+              </div>
+              <div id="sysSchedDomWrap" style="display:none;">
+                <label>Day of Month (1–28)</label>
+                <input id="sysScheduleDom" type="number" min="1" max="28" value="1" onchange="updateSysAdvSummary()" />
+              </div>
             </div>
-            <div class="row" style="gap:10px; flex-wrap:wrap;">
-              <button id="sysSaveSchedBtn" class="btn btn-primary" style="font-size:13.5px; padding:10px 16px;" onclick="saveSystemBackupSchedule()">⏰ Save Automated Schedule</button>
-              <button id="sysStartBtn" class="btn btn-green" style="font-size:14px; padding:10px 20px;" onclick="startSystemBackup()">🚀 Start Backup Now</button>
+
+            <div class="row" style="margin-top:12px; gap:12px; flex-wrap:wrap;">
+              <label class="chk-row"><input type="checkbox" id="sysVerifySha" checked /> <span>Generate SHA-256 Checksums</span></label>
+              <label class="chk-row"><input type="checkbox" id="sysIncludeSwap" onchange="renderSystemDisks()" /> <span>Include Swap Partition</span></label>
             </div>
+          </details>
+
+          <div class="row" style="margin-top:14px; justify-content:flex-end; flex-wrap:wrap; gap:10px;">
+            <button id="sysSaveSchedBtn" class="btn btn-primary" style="font-size:13.5px; padding:10px 16px;" onclick="saveSystemBackupSchedule()">⏰ Save Automated Schedule</button>
+            <button id="sysStartBtn" class="btn btn-green" style="font-size:14px; padding:10px 20px;" onclick="startSystemBackup()">🚀 Start Backup Now</button>
           </div>
         </div>
 
@@ -1047,7 +1140,7 @@
                 <tr><th>Schedule Name</th><th>Source &amp; Target</th><th>Type &amp; Security</th><th>Cadence / Next Run</th><th>Last Run</th><th>Actions</th></tr>
               </thead>
               <tbody id="sysSchedulesBody">
-                <tr><td colspan="6" style="color:var(--muted);">No automated system backup schedules yet. Configure above and click "⏰ Save Automated Schedule".</td></tr>
+                <tr><td colspan="6" class="empty-state"><span class="empty-state-icon">⏰</span><div class="empty-state-title">No automated system backup schedules yet</div><div class="empty-state-hint">Configure your source drive &amp; options above and click <b>⏰ Save Automated Schedule</b>.</div></td></tr>
               </tbody>
             </table>
           </div>
@@ -1057,7 +1150,7 @@
         <div class="card">
           <div class="card-title">
             <span>📦 Saved System &amp; Disk Backups</span>
-            <button class="btn btn-sm" onclick="loadSavedSystemBackups()">↻ Refresh List</button>
+            <button class="btn btn-sm" onclick="loadSavedSystemBackups()">↻ Refresh</button>
           </div>
           <div style="overflow:auto;">
             <table>
@@ -1065,7 +1158,7 @@
                 <tr><th>Backup Name</th><th>Source Disk &amp; Partitions</th><th>Engine / Size</th><th>Created</th><th>Actions</th></tr>
               </thead>
               <tbody id="sysBackupsBody">
-                <tr><td colspan="5" style="color:var(--muted);">No saved system backups found yet. Create your first OS + EFI backup above!</td></tr>
+                <tr><td colspan="5" class="empty-state"><span class="empty-state-icon">📦</span><div class="empty-state-title">No saved system backups found yet</div><div class="empty-state-hint">Create your first OS + EFI system backup above to see it here.</div></td></tr>
               </tbody>
             </table>
           </div>
@@ -1152,8 +1245,13 @@
           <div class="row">
             <input id="resBackupDir" placeholder="/mnt/480/CSI-System-Backups/..." />
             <button class="btn btn-icon" title="Browse Backup Folder" onclick="openBrowserForInput('resBackupDir', 'local')">📁</button>
-            <button class="btn btn-sm btn-primary" onclick="loadRestorePreview()">🔍 Load Backup</button>
+            <button class="btn btn-primary" style="height:38px;" onclick="loadRestorePreview()">🔍 Load Backup</button>
           </div>
+          <div id="resSavedBackupChips" class="chips" style="margin-top:8px;"></div>
+        </div>
+
+        <div id="resPreLoadFooter" class="row" style="justify-content:flex-end; margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+          <button class="btn" onclick="closeModal('sysRestoreModal')">Cancel</button>
         </div>
 
         <div id="resPreviewBox" style="display:none;">
@@ -1162,8 +1260,11 @@
           <div id="resEncryptWrap" style="display:none; margin-bottom:12px; padding:12px; background:rgba(245,158,11,.1); border:1px solid var(--amber); border-radius:10px;">
             <label>🔒 ② AES-256-GCM Decryption Password (Required)</label>
             <div class="row">
-              <input id="resPassword" type="password" placeholder="Enter password used when creating this backup" />
-              <button class="btn btn-sm" onclick="verifyRestoreBackupFromModal()">🔑 Test Key &amp; Verify SHA-256</button>
+              <div class="pw-wrap" style="flex:1;">
+                <input id="resPassword" type="password" placeholder="Enter password used when creating this backup" />
+                <button type="button" class="pw-eye" title="Show / Hide Password" onclick="togglePwVis('resPassword', this)">👁️</button>
+              </div>
+              <button class="btn btn-sm" style="height:38px;" onclick="verifyRestoreBackupFromModal()">🔑 Test Key &amp; Verify SHA-256</button>
             </div>
             <div id="resPwFeedback" style="font-size:12px; margin-top:6px;"></div>
           </div>
@@ -1171,24 +1272,24 @@
           <div style="margin-bottom:12px;">
             <label>③ Select Target Disk to Restore Onto (All data on target disk will be replaced)</label>
             <div id="resTargetDisks" style="display:flex; flex-direction:column; gap:8px; margin-top:6px;"></div>
-            <div id="resTargetWarning" style="display:none; margin-top:8px; padding:10px; background:rgba(239,68,68,.12); border:1px solid var(--red); border-radius:8px; font-size:12.5px; color:#fca5a5;"></div>
+            <div id="resTargetWarning" style="display:none; margin-top:8px; padding:10px; background:rgba(239,68,68,.12); border:1px solid var(--red); border-radius:8px; font-size:12.5px; color:var(--err-text);"></div>
           </div>
 
-          <div class="row" style="gap:16px; flex-wrap:wrap; margin-bottom:12px;">
-            <label class="chk-row"><input type="checkbox" id="resVerifySha" checked /> ✓ Verify SHA-256 Before Writing</label>
-            <label class="chk-row"><input type="checkbox" id="resRestorePt" checked /> Restore GPT/MBR Partition Table</label>
-            <label class="chk-row"><input type="checkbox" id="resReinstallGrub" checked /> Repair GRUB / UEFI Bootloader</label>
+          <div class="row" style="gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+            <label class="chk-row"><input type="checkbox" id="resVerifySha" checked /> <span>Verify SHA-256 Before Writing</span></label>
+            <label class="chk-row"><input type="checkbox" id="resRestorePt" checked /> <span>Restore GPT/MBR Partition Table</span></label>
+            <label class="chk-row"><input type="checkbox" id="resReinstallGrub" checked /> <span>Repair GRUB / UEFI Bootloader</span></label>
           </div>
 
           <div style="padding:12px; background:rgba(239,68,68,.08); border:1px solid var(--border); border-radius:10px; margin-bottom:12px;">
-            <label style="color:#fca5a5;">④ Safety Confirmation — Type exact target disk path (e.g. <code>/dev/sdd</code>) to unlock Restore:</label>
+            <label style="color:var(--err-text); white-space:normal;">④ Safety Confirmation — Type exact target disk path (e.g. <code>/dev/sdd</code>) to unlock Restore:</label>
             <input id="resConfirmDisk" placeholder="Type target disk path here (e.g. /dev/sdd)" oninput="updateRestoreBtnState()" />
           </div>
 
           <div class="row" style="justify-content:space-between; flex-wrap:wrap;">
-            <button class="btn btn-sm" onclick="verifyRestoreBackupFromModal()">✓ Verify Backup Only (Safe Read-Only)</button>
+            <button class="btn btn-sm" onclick="verifyRestoreBackupFromModal()">🛡️ Verify Backup Only (Safe Read-Only)</button>
             <div class="row">
-              <button class="btn btn-sm" onclick="closeModal('sysRestoreModal')">Cancel</button>
+              <button class="btn" onclick="closeModal('sysRestoreModal')">Cancel</button>
               <button id="resStartBtn" class="btn btn-danger" disabled onclick="startSystemRestore()">🔄 Start Bare-Metal Restore</button>
             </div>
           </div>
@@ -1494,6 +1595,10 @@
       </div>
       <div id="logModalMeta" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
       <div id="logModalBody" class="log-box" style="max-height:420px;"></div>
+      <div class="row" style="margin-top:12px; justify-content:flex-end;">
+        <button class="btn btn-sm btn-primary" onclick="copyRunLog()">📋 Copy Log</button>
+        <button class="btn btn-sm" onclick="closeModal('logModal')">Close</button>
+      </div>
     </div>
   </div>
 
@@ -1632,6 +1737,33 @@ async function doLogout() {
   document.getElementById('loginScreen').classList.add('open');
 }
 
+function togglePwVis(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  if (btn) {
+    btn.textContent = show ? '🙈' : '👁️';
+    btn.title = show ? 'Hide Password' : 'Show Password';
+  }
+}
+
+function copyRunLog() {
+  const txt = document.getElementById('logModalBody')?.textContent || '';
+  navigator.clipboard?.writeText(txt)
+    .then(() => toast('✓ Copied run log to clipboard!'))
+    .catch(() => toast('Select and copy text from the log box.'));
+}
+
+function toggleSnapCloudPath() {
+  const sel = document.getElementById('snapCloudRemote');
+  const inp = document.getElementById('snapCloudPath');
+  if (!sel || !inp) return;
+  const hasCloud = !!sel.value;
+  inp.disabled = !hasCloud;
+  inp.placeholder = hasCloud ? 'CSI_Snapshots' : 'Select cloud account first';
+}
+
 function selectMode(m) {
   state.mode = m;
   document.querySelectorAll('.mode-opt').forEach(el => {
@@ -1639,11 +1771,12 @@ function selectMode(m) {
   });
   const btn = document.getElementById('swapBtn');
   const ind = document.getElementById('dirIndicator');
-  if (btn && ind) {
-    if (m === 'update') { btn.textContent = '⤴'; ind.textContent = 'UPDATE'; }
-    else if (m === 'mirror') { btn.textContent = '⇒'; ind.textContent = 'MIRROR'; }
-    else if (m === 'twoway') { btn.textContent = '⇄'; ind.textContent = '2-WAY'; }
-    else { btn.textContent = '→'; ind.textContent = 'COPY'; }
+  if (btn) btn.textContent = '⇄';
+  if (ind) {
+    if (m === 'update') ind.textContent = 'UPDATE ⤴';
+    else if (m === 'mirror') ind.textContent = 'MIRROR ⇒';
+    else if (m === 'twoway') ind.textContent = '2-WAY ⇄';
+    else ind.textContent = 'COPY →';
   }
 }
 
@@ -1712,6 +1845,7 @@ function populateSelects() {
   if (snapCloudSel) {
     snapCloudSel.innerHTML = `<option value="">(Local Snapshot Only)</option>` +
       state.remotes.map(r => `<option value="${esc(r.name)}">☁️ ${esc(r.name)} (${esc(r.type)})</option>`).join('');
+    toggleSnapCloudPath();
   }
   const mntSel = document.getElementById('mntRemote');
   if (mntSel) {
@@ -1750,9 +1884,11 @@ function renderPresetChips() {
         <span class="chip" onclick="document.getElementById('${side}Path').value='CSI_Backups'">CSI_Backups</span>`;
       return;
     }
-    box.innerHTML = state.presets.slice(0, 6).map(p =>
-      `<span class="chip" onclick='document.getElementById("${side}Path").value=${JSON.stringify(p.path)}'>${esc(p.label.split(' (')[0])}</span>`
-    ).join('');
+    box.innerHTML = state.presets.slice(0, 6).map(p => {
+      const raw = (p.label || '').split(' (')[0].trim();
+      const nice = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
+      return `<span class="chip" onclick='document.getElementById("${side}Path").value=${JSON.stringify(p.path)}'>${esc(nice)}</span>`;
+    }).join('');
   });
 }
 
@@ -1924,6 +2060,9 @@ function confirmBrowserSelection() {
     el.value = state.browserPath;
     if (targetId === 'snapRepoPath') {
       try { localStorage.setItem('csi_snap_repo', state.browserPath); } catch (_) {}
+    }
+    if (targetId === 'sysDestDir') {
+      updateSysSpaceEstimate();
     }
   }
   closeModal('browserModal');
@@ -2539,7 +2678,7 @@ function renderBatchCards(batches) {
             <b style="font-size:14px; margin-left:4px;">📁 ${esc(b.main_folder)}</b>
             <span style="margin-left:6px;">${phaseBadge(b.phase)}</span>
           </div>
-          <b style="font-size:15px; color:${b.status === 'success' ? '#6ee7b7' : '#93c5fd'};">${Number(b.percent || 0).toFixed(1)}%</b>
+          <b style="font-size:15px; color:${b.status === 'success' ? 'var(--ok-text)' : 'var(--info-text)'};">${Number(b.percent || 0).toFixed(1)}%</b>
         </div>
         <div style="font-size:12px; color:var(--muted); margin-top:4px; word-break:break-all;">
           <code>${esc(b.source_spec)}</code> → <code>${esc(b.dest_spec)}</code> • Mode: <b>${esc(b.mode)}</b>
@@ -2563,7 +2702,7 @@ function renderBatchCards(batches) {
           </div>` : ''}
         ${activeFiles.length ? `
           <div style="margin-top:8px;">
-            <span style="font-size:11px; color:#93c5fd;">Active Transferring Files:</span>
+            <span style="font-size:11px; color:var(--info-text);">Active Transferring Files:</span>
             ${activeFiles.map(f => `
               <div class="active-file-row">
                 <div class="row" style="justify-content:space-between;">
@@ -2645,7 +2784,7 @@ async function loadProfiles() {
   const r = await api('/api/profiles');
   const tb = document.getElementById('profilesBody');
   if (!r.profiles.length) {
-    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No saved backup jobs yet. Configure Left &amp; Right above and click <b>Save Job</b>.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="5" class="empty-state"><span class="empty-state-icon">📋</span><div class="empty-state-title">No saved backup jobs yet</div><div class="empty-state-hint">Pick your Left &amp; Right folders above, enter a Job Name, and click <b>💾 Save Job</b>.</div></td></tr>`;
     return;
   }
   tb.innerHTML = r.profiles.map(p => {
@@ -2654,23 +2793,30 @@ async function loadProfiles() {
     try { if (p.batch_items_json) bCount = JSON.parse(p.batch_items_json).length; } catch (_) {}
     return `
       <tr style="${enabled ? '' : 'opacity:0.6;'}">
-        <td><b>${esc(p.name)}</b> ${bCount > 1 ? `<span class="tag tag-purple">📦 ${bCount} batches</span>` : ''} ${enabled ? '' : '<span class="tag tag-err">PAUSED</span>'}</td>
-        <td style="font-size:12px;"><code>${esc(p.source_remote)}:${esc(p.source_path)}</code> → <code>${esc(p.dest_remote)}:${esc(p.dest_path)}</code></td>
+        <td style="min-width:130px;"><b>${esc(p.name)}</b> ${bCount > 1 ? `<span class="tag tag-purple">📦 ${bCount} batches</span>` : ''} ${enabled ? '' : '<span class="tag tag-err">PAUSED</span>'}</td>
+        <td>
+          <div class="path-stack">
+            <div class="path-stack-row"><span class="path-arrow">FROM</span><code>${esc(p.source_remote)}:${esc(p.source_path)}</code></div>
+            <div class="path-stack-row"><span class="path-arrow">TO →</span><code>${esc(p.dest_remote)}:${esc(p.dest_path)}</code></div>
+          </div>
+        </td>
         <td>
           <span class="tag tag-run">${esc(p.mode)}</span>
           <span class="tag ${p.schedule === 'realtime' ? 'tag-purple' : 'tag-warn'}">${esc(p.schedule)}</span>
           ${p.keep_versions ? `<span class="tag tag-ok">♻️ Ver${p.retention_days ? ' ' + p.retention_days + 'd' : ''}</span>` : ''}
-          ${p.checksum ? '<span class="tag tag-ok">✓ Hash</span>' : ''}
+          ${p.checksum ? '<span class="tag tag-ok">🛡️ Hash</span>' : ''}
           ${(p.pre_cmd || p.post_cmd) ? '<span class="tag tag-purple">🪝 Hook</span>' : ''}
         </td>
-        <td style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${esc(p.last_status)}</span> ` : 'Never'} ${p.last_run_at ? esc(p.last_run_at.slice(0,16).replace('T',' ')) : ''}</td>
-        <td class="row" style="flex-wrap:wrap;">
-          <button class="btn btn-sm btn-green" onclick='runSavedProfile(${JSON.stringify(p.id)})'>▶ Run</button>
-          <button class="btn btn-sm" title="Download portable .csisync single-task file" onclick='downloadTaskFile(${JSON.stringify(p.id)}, ${JSON.stringify(p.name)})'>📄 .csisync</button>
-          <button class="btn btn-sm btn-purple" title="Download 1-click runnable batch script (.sh / .bat / .command) for double-click, cron, or Windows Task Scheduler" onclick='downloadBatchLauncher(${JSON.stringify(p.id)}, ${JSON.stringify(p.name)})'>⚡ Batch</button>
-          <button class="btn btn-sm" onclick='toggleProfile(${JSON.stringify(p.id)})'>${enabled ? '⏸ Pause' : '▶ Resume'}</button>
-          <button class="btn btn-sm" onclick='loadIntoEditor(${JSON.stringify(p)})'>Load</button>
-          <button class="btn btn-sm btn-red" onclick='deleteProfile(${JSON.stringify(p.id)})'>✕</button>
+        <td class="col-nowrap" style="font-size:12px; color:var(--muted);">${p.last_status ? `<span class="tag ${p.last_status==='success'?'tag-ok':'tag-err'}">${esc(p.last_status)}</span> ` : 'Never'} ${p.last_run_at ? esc(p.last_run_at.slice(0,16).replace('T',' ')) : ''}</td>
+        <td>
+          <div class="row" style="flex-wrap:wrap; gap:6px;">
+            <button class="btn btn-sm btn-green" onclick='runSavedProfile(${JSON.stringify(p.id)})'>▶ Run</button>
+            <button class="btn btn-sm" title="Download portable .csisync single-task file" onclick='downloadTaskFile(${JSON.stringify(p.id)}, ${JSON.stringify(p.name)})'>📄 .csisync</button>
+            <button class="btn btn-sm btn-purple" title="Download 1-click runnable batch script (.sh / .bat / .command) for double-click, cron, or Windows Task Scheduler" onclick='downloadBatchLauncher(${JSON.stringify(p.id)}, ${JSON.stringify(p.name)})'>⚡ Batch</button>
+            <button class="btn btn-sm" onclick='toggleProfile(${JSON.stringify(p.id)})'>${enabled ? '⏸ Pause' : '▶ Resume'}</button>
+            <button class="btn btn-sm" onclick='loadIntoEditor(${JSON.stringify(p)})'>Load</button>
+            <button class="btn btn-sm btn-red" onclick='deleteProfile(${JSON.stringify(p.id)})'>✕</button>
+          </div>
         </td>
       </tr>`;
   }).join('');
@@ -2800,17 +2946,22 @@ async function loadHistory() {
   const r = await api('/api/history');
   const tb = document.getElementById('historyBody');
   if (!r.history.length) {
-    tb.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">No sync runs yet.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="6" class="empty-state"><span class="empty-state-icon">🕒</span><div class="empty-state-title">No sync runs yet</div><div class="empty-state-hint">Completed backup and sync runs will appear here with full transfer logs.</div></td></tr>`;
     return;
   }
   tb.innerHTML = r.history.map(h => `
     <tr>
-      <td style="font-size:12px;">${esc((h.started_at || '').slice(0,19).replace('T',' '))}</td>
-      <td><b>${esc(h.profile_name)}</b></td>
-      <td style="font-size:12px;"><code>${esc(h.source_spec)}</code> → <code>${esc(h.dest_spec)}</code></td>
-      <td><span class="tag ${h.status==='success'?'tag-ok':(h.status==='running'?'tag-run':'tag-err')}">${esc(h.status)}</span></td>
-      <td style="font-size:12px;">${esc(h.summary || '')}</td>
-      <td><button class="btn btn-sm" onclick='viewHistoryLog(${JSON.stringify(h.id)})'>📄 Log</button></td>
+      <td class="col-nowrap" style="font-size:12px; color:var(--muted);">${esc((h.started_at || '').slice(0,19).replace('T',' '))}</td>
+      <td style="min-width:120px;"><b>${esc(h.profile_name)}</b></td>
+      <td>
+        <div class="path-stack">
+          <div class="path-stack-row"><span class="path-arrow">FROM</span><code>${esc(h.source_spec)}</code></div>
+          <div class="path-stack-row"><span class="path-arrow">TO →</span><code>${esc(h.dest_spec)}</code></div>
+        </div>
+      </td>
+      <td class="col-nowrap"><span class="tag ${h.status==='success'?'tag-ok':(h.status==='running'?'tag-run':'tag-err')}">${esc((h.status || '').toUpperCase())}</span></td>
+      <td style="font-size:12px; min-width:170px;">${esc(h.summary || '')}</td>
+      <td class="col-nowrap"><button class="btn btn-sm" onclick='viewHistoryLog(${JSON.stringify(h.id)})'>📄 Log</button></td>
     </tr>
   `).join('');
 }
@@ -2858,6 +3009,7 @@ function switchMainTab(tab) {
     if (!document.getElementById('snapSrcPath').value) document.getElementById('snapSrcPath').value = state.defaultLocalPath || '';
     const savedRepo = localStorage.getItem('csi_snap_repo');
     if (savedRepo && !document.getElementById('snapRepoPath').value) document.getElementById('snapRepoPath').value = savedRepo;
+    toggleSnapCloudPath();
   }
 }
 
@@ -2887,7 +3039,7 @@ async function createSnapshot() {
     box.innerHTML = `✅ <b>Snapshot <code>${esc(s.id)}</code> created in ${s.duration_sec}s!</b> ` +
       (s.encrypted ? `<span class="tag tag-purple">🔐 AES-256-GCM</span> ` : '') +
       `Files: <b>${s.files_count}</b> • Raw: <b>${fmtBytes(s.raw_bytes)}</b> • Stored New: <b>${fmtBytes(s.stored_new_bytes)}</b> ` +
-      `• Reused Chunks: <b>${s.reused_chunks}</b> • Space Saved: <b style="color:#6ee7b7;">${s.saved_percent}%</b>` +
+      `• Reused Chunks: <b>${s.reused_chunks}</b> • Space Saved: <b style="color:var(--ok-text);">${s.saved_percent}%</b>` +
       (r.cloud_job ? ` • ☁️ Cloud mirror started!` : '');
     toast('✓ Deduplicated snapshot created!');
     await loadSnapshots();
@@ -2906,7 +3058,7 @@ async function loadSnapshots() {
       `${r.snapshots.length} snapshot(s) • ${r.chunk_count} unique chunk(s) • Total Repo Size: ${fmtBytes(r.repo_bytes)}`;
     const tb = document.getElementById('snapshotsBody');
     if (!r.snapshots.length) {
-      tb.innerHTML = `<tr><td colspan="7" style="color:var(--muted);">No snapshots in this repository yet.</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="7" class="empty-state"><span class="empty-state-icon">🗄️</span><div class="empty-state-title">No snapshots in this repository yet</div><div class="empty-state-hint">Click <b>📸 Create Snapshot</b> above to create your first point-in-time snapshot.</div></td></tr>`;
       return;
     }
     tb.innerHTML = r.snapshots.map(s => `
@@ -2988,7 +3140,7 @@ async function loadAnalyticsAndMounts() {
     const m = await api('/api/mounts');
     const tb = document.getElementById('mountsBody');
     if (!m.mounts.length) {
-      tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No active cloud mounts. Select a cloud account above to mount it as a local folder.</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="5" class="empty-state"><span class="empty-state-icon">💿</span><div class="empty-state-title">No active cloud mounts</div><div class="empty-state-hint">Select a cloud account and local mount folder above to mount it as a drive.</div></td></tr>`;
       return;
     }
     tb.innerHTML = m.mounts.map(x => `
@@ -3105,7 +3257,7 @@ function renderUrBackupStatus(r) {
     ver.textContent = '';
     hint.style.display = 'block';
     hint.innerHTML = `<b>UrBackup Server not reachable at ${esc(r.url)}</b> (${esc(r.error || 'offline')}).<br/>To run UrBackup Server separately (AGPLv3) via Docker: <code>docker run -d --name urbackup --network host -v urbackup_db:/var/urbackup -v /path/to/backups:/backups uroni/urbackup-server:latest</code>`;
-    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">Connect a running UrBackup Server above to manage live OS image backups.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="5" class="empty-state"><span class="empty-state-icon">🌐</span><div class="empty-state-title">UrBackup Server not connected</div><div class="empty-state-hint">Connect a running UrBackup Server above to manage multi-PC live OS image backups.</div></td></tr>`;
     document.getElementById('ubProgressCard').style.display = 'none';
     return;
   }
@@ -3132,7 +3284,7 @@ function renderUrBackupStatus(r) {
   }
 
   if (!r.clients.length) {
-    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No PCs added yet. Enter a PC name above and click <b>+ Add PC / Server</b> to get its 1-click installer.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="5" class="empty-state"><span class="empty-state-icon">💻</span><div class="empty-state-title">No PCs or servers added yet</div><div class="empty-state-hint">Enter a PC name above and click <b>+ Add PC / Server</b> to generate its 1-click installer.</div></td></tr>`;
     return;
   }
   tb.innerHTML = r.clients.map(c => `
@@ -3183,7 +3335,7 @@ function syncUrBackupToCloud() {
   toast('Loaded UrBackup OS Images folder as Source! Pick OneDrive / Google Drive on the Right and click Start Backup.');
 }
 
-// ---------- Native System, Disk & Partition Backup (Hasleo / Rescuezilla Style) ----------
+// ---------- Native System, Disk & Partition Backup (EFI + OS + Incremental + AES-256) ----------
 const sysState = {
   mode: 'system',
   disks: [],
@@ -3287,8 +3439,9 @@ function renderSystemDisks() {
   const box = document.getElementById('sysDisksContainer');
   const sum = document.getElementById('sysSelectionSummary');
   if (!sysState.disks.length) {
-    box.innerHTML = `<div style="padding:14px; color:var(--muted);">No physical disks detected on this platform.</div>`;
+    box.innerHTML = `<div class="empty-state"><span class="empty-state-icon">💽</span><div class="empty-state-title">No physical disks detected</div><div class="empty-state-hint">Click <b>↻ Rescan Drives</b> to refresh attached drives.</div></div>`;
     sum.textContent = '';
+    updateSysSpaceEstimate();
     return;
   }
 
@@ -3301,11 +3454,34 @@ function renderSystemDisks() {
   box.innerHTML = sysState.disks.map((d, idx) => {
     const isSel = d.path === sysState.selectedDisk;
     const totalSz = Math.max(1, Number(d.size_bytes || 0));
+    const ptRaw = String(d.pttype || '').trim().toUpperCase();
+    const ptLabel = (!ptRaw || ptRaw === 'NONE' || ptRaw === 'RAW') ? 'WHOLE DISK' : ptRaw;
     const segs = (d.partitions || []).map(p => {
       const pct = Math.max(5, Math.round((Number(p.size_bytes || 0) / totalSz) * 100));
       const label = p.role === 'efi' ? 'EFI' : (p.role === 'os_root' ? 'OS /' : (p.mountpoints?.[0] || p.name));
       return `<div class="disk-seg seg-${esc(p.role || 'data')}" style="flex:${pct} 1 auto;" title="${esc(p.path)} (${esc(p.fstype || 'raw')}) — ${fmtBytes(p.size_bytes)}">${esc(label)}</div>`;
     }).join('');
+
+    if (!isSel) {
+      const mountSummary = (d.partitions || []).flatMap(p => p.mountpoints || []).filter(Boolean).join(', ');
+      return `
+        <div class="disk-card compact-disk" onclick="selectSourceDisk('${esc(d.path)}')">
+          <div class="disk-head">
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <input type="radio" name="sysSourceDisk" onclick="event.stopPropagation()" onchange="selectSourceDisk('${esc(d.path)}')" />
+              <b style="font-size:13.5px;">Disk ${idx}: ${esc(d.path)}</b>
+              <span style="color:var(--muted); font-size:12.5px;">${esc(d.model)}</span>
+              <span class="tag tag-purple">${fmtBytes(d.size_bytes)}</span>
+              <span class="tag">${esc(ptLabel)}</span>
+              ${d.transport ? `<span class="tag">${esc(d.transport)}</span>` : ''}
+              ${mountSummary ? `<code style="font-size:11.5px;">${esc(mountSummary)}</code>` : ''}
+              ${d.is_os_disk ? `<span class="tag tag-run">★ OS DRIVE</span>` : ''}
+            </div>
+            <button class="btn btn-sm" onclick="event.stopPropagation(); selectSourceDisk('${esc(d.path)}')">▼ Select &amp; Expand</button>
+          </div>
+          <div class="disk-bar">${segs}</div>
+        </div>`;
+    }
 
     const rows = (d.partitions || []).map(p => {
       const checked = isSel && sysState.selectedParts.has(p.path);
@@ -3315,31 +3491,31 @@ function renderSystemDisks() {
       return `
         <tr style="${checked ? 'background:rgba(37,99,235,.08);' : ''}">
           <td style="width:36px;">
-            <input type="checkbox" ${checked ? 'checked' : ''} ${disabledSwap ? 'disabled title="Enable Include Swap below to select"' : ''}
+            <input type="checkbox" ${checked ? 'checked' : ''} ${disabledSwap ? 'disabled title="Enable Include Swap in Advanced Options to select"' : ''}
               onchange="toggleSysPartition('${esc(d.path)}', '${esc(p.path)}', this.checked)" />
           </td>
           <td><b>${esc(p.path)}</b></td>
           <td>${roleBadgeHtml(p.role)}</td>
           <td><code>${esc(p.fstype || 'raw')}</code></td>
-          <td>${fmtBytes(p.size_bytes)}</td>
-          <td style="color:var(--muted);">${usedTxt}</td>
+          <td class="col-nowrap">${fmtBytes(p.size_bytes)}</td>
+          <td class="col-nowrap" style="color:var(--muted);">${usedTxt}</td>
           <td><code>${esc(mounts)}</code></td>
         </tr>`;
     }).join('');
 
     return `
-      <div class="disk-card ${isSel ? 'selected-disk' : ''}">
+      <div class="disk-card selected-disk">
         <div class="disk-head">
-          <div class="row" style="gap:10px; flex-wrap:wrap;">
-            <input type="radio" name="sysSourceDisk" ${isSel ? 'checked' : ''} onchange="selectSourceDisk('${esc(d.path)}')" />
+          <div class="row" style="gap:8px; flex-wrap:wrap;">
+            <input type="radio" name="sysSourceDisk" checked onchange="selectSourceDisk('${esc(d.path)}')" />
             <b style="font-size:14px;">Disk ${idx}: ${esc(d.path)}</b>
             <span style="color:var(--muted); font-size:13px;">${esc(d.model)}</span>
             <span class="tag tag-purple">${fmtBytes(d.size_bytes)}</span>
-            <span class="tag">${esc(d.pttype || 'RAW')}</span>
+            <span class="tag">${esc(ptLabel)}</span>
             ${d.transport ? `<span class="tag">${esc(d.transport)}</span>` : ''}
             ${d.is_os_disk ? `<span class="tag tag-run">★ OS DRIVE</span>` : ''}
           </div>
-          ${!isSel ? `<button class="btn btn-sm" onclick="selectSourceDisk('${esc(d.path)}')">Select This Drive</button>` : `<span class="tag tag-ok">✓ Selected Source</span>`}
+          <span class="tag tag-ok">✓ Selected Source</span>
         </div>
         <div class="disk-bar">${segs}</div>
         <div style="overflow:auto;">
@@ -3357,6 +3533,69 @@ function renderSystemDisks() {
   sum.textContent = chosenList.length
     ? `Selected: ${sysState.selectedDisk} → ${chosenList.join(' + ')} (+ Partition Table)`
     : 'Select at least 1 partition to back up';
+  updateSysSpaceEstimate();
+}
+
+function updateSysAdvSummary() {
+  const el = document.getElementById('sysAdvSummary');
+  if (!el) return;
+  const eng = document.getElementById('sysEngine')?.value === 'raw' ? 'Raw dd' : 'Smart Btrfs/EFI';
+  const comp = (document.getElementById('sysCompression')?.value || 'zstd').toUpperCase();
+  const freq = document.getElementById('sysScheduleFreq')?.value || 'daily';
+  const tm = document.getElementById('sysScheduleTime')?.value || '02:00';
+  const keep = Number(document.getElementById('sysKeepLast')?.value || 0);
+  const enc = (document.getElementById('sysEncryptPass')?.value || '').length > 0;
+  let schedTxt = freq === 'daily' ? `Daily @ ${tm}` : (freq === 'weekly' ? `Weekly @ ${tm}` : (freq === 'monthly' ? `Monthly @ ${tm}` : freq.replace('_', ' ')));
+  const parts = [eng, comp, schedTxt, keep > 0 ? `Keep ${keep}` : 'Keep All'];
+  if (enc) parts.unshift('🔒 AES-256');
+  el.textContent = parts.join(' • ');
+}
+
+function updateSysSpaceEstimate() {
+  const bar = document.getElementById('sysSpaceEstimate');
+  if (!bar) return;
+  const activeDisk = sysState.disks.find(d => d.path === sysState.selectedDisk);
+  const selectedObjs = (activeDisk?.partitions || []).filter(p => sysState.selectedParts.has(p.path));
+  if (!selectedObjs.length) {
+    bar.style.display = 'none';
+    return;
+  }
+  const estSource = selectedObjs.reduce((acc, p) => acc + Number(p.fsused_bytes || p.size_bytes || 0), 0);
+  const comp = document.getElementById('sysCompression')?.value || 'zstd';
+  const estCompressed = comp === 'none' ? estSource : Math.round(estSource * 0.65);
+
+  const curDir = (document.getElementById('sysDestDir')?.value || '').trim();
+  // Match longest mountpoint prefix against detected destinations
+  let matchedDest = null;
+  for (const d of (sysState.destinations || [])) {
+    const mp = (d.mountpoint || '').replace(/\/+$/, '');
+    if (mp && (curDir === mp || curDir.startsWith(mp + '/'))) {
+      if (!matchedDest || mp.length > (matchedDest.mountpoint || '').length) matchedDest = d;
+    }
+  }
+
+  bar.style.display = 'flex';
+  if (matchedDest && matchedDest.free_bytes != null) {
+    const freeB = Number(matchedDest.free_bytes);
+    let cls = 'space-ok';
+    let statusHtml = `<span class="tag tag-ok">✓ Enough Space</span>`;
+    if (freeB < estCompressed) {
+      cls = 'space-err';
+      statusHtml = `<span class="tag tag-err">⚠ Low Space on ${esc(matchedDest.mountpoint)}</span>`;
+    } else if (freeB < estSource) {
+      cls = 'space-warn';
+      statusHtml = `<span class="tag tag-warn">⚠ Tight Space (Relies on Compression)</span>`;
+    }
+    bar.className = 'space-estimate-bar ' + cls;
+    bar.innerHTML = `
+      <div>📊 <b>Est. Source Data:</b> ~${fmtBytes(estSource)}${comp !== 'none' ? ` <span style="color:var(--muted);">(~${fmtBytes(estCompressed)} with ${comp.toUpperCase()})</span>` : ''} • <b>Dest Free (${esc(matchedDest.mountpoint)}):</b> <span class="dest-free">${fmtBytes(freeB)}</span></div>
+      ${statusHtml}`;
+  } else {
+    bar.className = 'space-estimate-bar';
+    bar.innerHTML = `
+      <div>📊 <b>Est. Source Data:</b> ~${fmtBytes(estSource)}${comp !== 'none' ? ` <span style="color:var(--muted);">(~${fmtBytes(estCompressed)} with ${comp.toUpperCase()})</span>` : ''}</div>
+      <span style="font-size:11.5px; color:var(--muted);">Pick a destination drive above to check free space</span>`;
+  }
 }
 
 function pickSysDest(path) {
@@ -3364,6 +3603,7 @@ function pickSysDest(path) {
   document.querySelectorAll('.dest-chip').forEach(el => {
     el.classList.toggle('active', el.dataset.path === path);
   });
+  updateSysSpaceEstimate();
 }
 
 function renderSysDestinations() {
@@ -3371,6 +3611,7 @@ function renderSysDestinations() {
   const inp = document.getElementById('sysDestDir');
   if (!sysState.destinations.length) {
     wrap.innerHTML = `<span style="font-size:12px; color:var(--muted);">No secondary mounted drive auto-detected — click 📁 Browse to pick an external USB or mounted NAS folder.</span>`;
+    updateSysSpaceEstimate();
     return;
   }
   if (!inp.value) inp.value = sysState.destinations[0].suggested_dir;
@@ -3378,9 +3619,10 @@ function renderSysDestinations() {
   wrap.innerHTML = sysState.destinations.map(d => `
     <div class="dest-chip ${cur === d.suggested_dir ? 'active' : ''}" data-path="${esc(d.suggested_dir)}" onclick="pickSysDest('${esc(d.suggested_dir)}')">
       <b>💾 ${esc(d.mountpoint)}</b>
-      <span style="color:#6ee7b7; font-weight:600;">${fmtBytes(d.free_bytes)} free</span>
+      <span class="dest-free">${fmtBytes(d.free_bytes)} free</span>
       <span style="font-size:11px; color:var(--muted);">${esc(d.device)} • ${esc(d.disk_model || d.fstype)}</span>
     </div>`).join('');
+  updateSysSpaceEstimate();
 }
 
 async function loadSystemDisks() {
@@ -3399,6 +3641,7 @@ async function loadSystemDisks() {
     applyDefaultSelectionForMode();
     renderSystemDisks();
     renderSysDestinations();
+    updateSysAdvSummary();
   } catch (e) {
     toast(`Disk scan error: ${e.message}`);
   }
@@ -3495,7 +3738,7 @@ async function loadSystemBackupSchedules() {
     const tb = document.getElementById('sysSchedulesBody');
     if (!tb) return;
     if (!list.length) {
-      tb.innerHTML = `<tr><td colspan="6" style="color:var(--muted);">No automated system backup schedules yet. Configure above and click "⏰ Save Automated Schedule".</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="6" class="empty-state"><span class="empty-state-icon">⏰</span><div class="empty-state-title">No automated system backup schedules yet</div><div class="empty-state-hint">Configure your source drive &amp; options above and click <b>⏰ Save Automated Schedule</b>.</div></td></tr>`;
       return;
     }
     const dowNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -3626,7 +3869,7 @@ async function loadSavedSystemBackups() {
     sysState.savedBackups = r.backups || [];
     const tb = document.getElementById('sysBackupsBody');
     if (!sysState.savedBackups.length) {
-      tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);">No saved system backups found yet. Create your first OS + EFI backup above!</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="5" class="empty-state"><span class="empty-state-icon">📦</span><div class="empty-state-title">No saved system backups found yet</div><div class="empty-state-hint">Create your first OS + EFI system backup above to see it here.</div></td></tr>`;
       return;
     }
     tb.innerHTML = sysState.savedBackups.map((b, i) => `
@@ -3690,6 +3933,26 @@ function openRestoreWizardByIndex(idx) {
   openRestoreWizard(b.backup_dir || '');
 }
 
+function renderRestoreSavedChips() {
+  const box = document.getElementById('resSavedBackupChips');
+  if (!box) return;
+  const list = sysState.savedBackups || [];
+  if (!list.length) {
+    box.innerHTML = `<span style="font-size:11.5px; color:var(--muted);">Tip: Paste a backup folder path or click 📁 Browse to pick any CSI System Backup folder.</span>`;
+    return;
+  }
+  box.innerHTML = `<span style="font-size:11.5px; color:var(--muted); align-self:center;">Detected backups:</span>` +
+    list.slice(0, 6).map(b => `
+      <span class="chip" title="${esc(b.backup_dir)}" onclick='pickRestoreBackupDir(${JSON.stringify(b.backup_dir)})'>
+        📦 ${esc(b.backup_name)} (${fmtBytes(b.total_size_bytes || 0)})
+      </span>`).join('');
+}
+
+function pickRestoreBackupDir(dir) {
+  document.getElementById('resBackupDir').value = dir;
+  loadRestorePreview();
+}
+
 function openRestoreWizard(backupDir) {
   restoreState.backupDir = backupDir || '';
   restoreState.targetDisk = '';
@@ -3699,7 +3962,10 @@ function openRestoreWizard(backupDir) {
   document.getElementById('resConfirmDisk').value = '';
   document.getElementById('resPwFeedback').textContent = '';
   document.getElementById('resPreviewBox').style.display = 'none';
+  const preFoot = document.getElementById('resPreLoadFooter');
+  if (preFoot) preFoot.style.display = 'flex';
   document.getElementById('resStartBtn').disabled = true;
+  renderRestoreSavedChips();
   openModal('sysRestoreModal');
   if (restoreState.backupDir) loadRestorePreview();
 }
@@ -3719,12 +3985,14 @@ async function loadRestorePreview() {
     });
     restoreState.preview = r;
     document.getElementById('resPreviewBox').style.display = 'block';
+    const preFoot = document.getElementById('resPreLoadFooter');
+    if (preFoot) preFoot.style.display = 'none';
 
     // Render backup summary & incremental chain
     const chainHtml = (r.chain || []).map((c, i) => `
       <span class="tag ${c.type === 'incremental' ? 'tag-run' : 'tag-purple'}">${i + 1}. ${esc(c.type.toUpperCase())}: ${esc(c.backup_name)} (${fmtBytes(c.size_bytes)})</span>
     `).join(' → ');
-    const warnHtml = (r.warnings || []).map(w => `<div style="color:#fcd34d; margin-top:6px;">⚠ ${esc(w)}</div>`).join('');
+    const warnHtml = (r.warnings || []).map(w => `<div style="color:var(--warn-text); margin-top:6px;">⚠ ${esc(w)}</div>`).join('');
     document.getElementById('resChainCard').innerHTML = `
       <div><b>Backup:</b> ${esc(r.backup_name)} ${r.encrypted ? '<span class="tag tag-ok">🔒 AES-256-GCM</span>' : '<span class="tag">Unencrypted</span>'}</div>
       <div style="color:var(--muted); margin-top:4px;"><b>Original Source:</b> ${esc(r.source_disk)} (${esc(r.source_model || '')} — ${fmtBytes(r.source_size_bytes)})</div>
@@ -3830,10 +4098,10 @@ async function verifyRestoreBackupFromModal() {
       body: JSON.stringify({ backup_dir, encrypt_password }),
     });
     const msg = `✓ Verified! ${r.checked_files} image file(s) across ${r.chain_length} backup step(s) passed integrity${r.encrypted ? ' & AES-256 key' : ''} check.`;
-    if (fb) fb.innerHTML = `<span style="color:#6ee7b7; font-weight:600;">${msg}</span>`;
+    if (fb) fb.innerHTML = `<span style="color:var(--ok-text); font-weight:600;">${msg}</span>`;
     toast(msg);
   } catch (e) {
-    if (fb) fb.innerHTML = `<span style="color:#fca5a5; font-weight:600;">✗ ${esc(e.message)}</span>`;
+    if (fb) fb.innerHTML = `<span style="color:var(--err-text); font-weight:600;">✗ ${esc(e.message)}</span>`;
     toast(`Verify failed: ${e.message}`);
   }
 }
