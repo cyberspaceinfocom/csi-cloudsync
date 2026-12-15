@@ -137,7 +137,7 @@
       border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-size: 13px;
       font-family: inherit;
     }
-    input[type="checkbox"] { width: auto; padding: 0; accent-color: var(--green); }
+    input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; accent-color: var(--green); flex-shrink: 0; }
     input:focus, select:focus, textarea:focus { outline: none; border-color: var(--blue); }
     .row { display: flex; gap: 8px; align-items: center; }
     .chk-row {
@@ -399,7 +399,7 @@
     <div class="brand">
       <div class="brand-logo">⇄</div>
       <div>
-        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.14.0</span></h1>
+        <h1>CSI CloudSync <span class="tag tag-purple" id="appVerBadge">v1.14.1</span></h1>
         <small>Visual Dual-Pane Sync • System &amp; Disk Backup (EFI + OS) • Snapshots • 70+ Clouds</small>
       </div>
     </div>
@@ -932,8 +932,8 @@
           <div style="font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; margin:16px 0 8px;">Step ③ — Choose Destination Drive &amp; Start Backup</div>
           <div id="sysDestChips" class="dest-chips"></div>
 
-          <div class="extra-opts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:10px;">
-            <div>
+          <div class="extra-opts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+            <div style="grid-column: span 2;">
               <label>Destination Folder (Different Drive / USB / NAS)</label>
               <div class="row">
                 <input id="sysDestDir" placeholder="/mnt/480/CSI-System-Backups" />
@@ -947,15 +947,15 @@
             <div>
               <label>Backup Type (Full / Incremental)</label>
               <select id="sysBackupType">
-                <option value="incremental" selected>⚡ Incremental (Fast — Changed Blocks Only, auto-Full 1st run)</option>
-                <option value="full">📦 Full Backup (Complete Standalone Image)</option>
+                <option value="incremental" selected>⚡ Incremental (Auto-Full 1st Run)</option>
+                <option value="full">📦 Full Backup (Standalone)</option>
               </select>
             </div>
             <div>
               <label>Imaging Engine</label>
               <select id="sysEngine">
-                <option value="smart" selected>⚡ Smart Live Snapshot (Btrfs/EFI Safe — Fast &amp; Small)</option>
-                <option value="raw">💿 Raw Block Image (dd Sector-by-Sector — Rescuezilla Style)</option>
+                <option value="smart" selected>⚡ Smart Live Snapshot (Btrfs/EFI)</option>
+                <option value="raw">💿 Raw Sector Image (dd)</option>
               </select>
             </div>
             <div>
@@ -1927,6 +1927,11 @@ function confirmBrowserSelection() {
     }
   }
   closeModal('browserModal');
+}
+
+function openModal(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.add('open');
 }
 
 function closeModal(id) {
