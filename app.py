@@ -831,6 +831,7 @@ async def _run_single_rclone_into_batch(
 
     batch["phase"] = "scanning"
     batch["status"] = "running"
+    batch_start_mono = time.monotonic()
     args = _build_sync_args(
         source_spec,
         dest_spec,
@@ -867,7 +868,12 @@ async def _run_single_rclone_into_batch(
         job["files_done"] = sum(int(x.get("files_done", 0)) for x in bs)
         job["files_total"] = sum(int(x.get("files_total", 0)) for x in bs)
         job["scanned_files"] = sum(int(x.get("scanned_files", 0)) for x in bs)
-        job["speed_bps"] = float(batch.get("speed_bps", 0.0))
+        elapsed = max(0.05, time.monotonic() - float(job.get("_start_mono") or batch_start_mono))
+        avg_spd = round(job["bytes_done"] / elapsed, 1) if job["bytes_done"] > 0 else 0.0
+        job["elapsed_sec"] = round(elapsed, 2)
+        job["avg_speed_bps"] = avg_spd
+        live_spd = float(batch.get("speed_bps", 0.0) or 0.0)
+        job["speed_bps"] = live_spd if live_spd > 0 else avg_spd
         job["eta_sec"] = batch.get("eta_sec")
         job["errors"] = sum(int(x.get("errors", 0)) for x in bs)
 
@@ -948,6 +954,12 @@ async def _run_single_rclone_into_batch(
     await asyncio.gather(_read_stream(proc.stdout), _read_stream(proc.stderr))
     rc = await proc.wait()
     batch["active_files"] = []
+    batch_elapsed = max(0.05, time.monotonic() - batch_start_mono)
+    batch["elapsed_sec"] = round(batch_elapsed, 2)
+    if batch.get("bytes_done", 0) > 0:
+        b_avg = round(float(batch["bytes_done"]) / batch_elapsed, 1)
+        batch["avg_speed_bps"] = b_avg
+        batch["speed_bps"] = b_avg
     if job.get("cancelled"):
         batch["phase"] = "cancelled"
         batch["status"] = "cancelled"
@@ -986,7 +998,9 @@ async def _execute_batch_job(
     post_cmd: str = "",
 ) -> None:
     started_at = _utc_now()
+    start_mono = time.monotonic()
     job = ACTIVE_JOBS[job_id]
+    job["_start_mono"] = start_mono
     src_summary = items[0]["source_spec"] if len(items) == 1 else f"{len(items)} folders"
     dst_summary = items[0]["dest_spec"] if len(items) == 1 else items[0]["dest_spec"] + " (+)"
     mode_summary = items[0]["mode"] if items else "copy"
@@ -1038,16 +1052,25 @@ async def _execute_batch_job(
         await _run_hook_cmd(post_cmd, "POST-HOOK", log_lines)
         job["logs"] = log_lines[-120:]
 
+    elapsed_sec = round(max(0.05, time.monotonic() - start_mono), 2)
+    avg_speed_bps = round(float(job.get("bytes_done", 0)) / elapsed_sec, 1) if job.get("bytes_done", 0) > 0 else 0.0
+    job["elapsed_sec"] = elapsed_sec
+    job["avg_speed_bps"] = avg_speed_bps
+    job["speed_bps"] = avg_speed_bps
+    job["eta_sec"] = None
+
     if job.get("cancelled"):
         final_status = "cancelled"
         summary = "Cancelled by user"
     elif not any_error:
         final_status = "success"
         job["percent"] = 100.0
+        spd_mbs = avg_speed_bps / (1024 * 1024)
+        spd_part = f" in {elapsed_sec:.1f}s ({spd_mbs:.1f} MB/s)" if avg_speed_bps > 0 else f" in {elapsed_sec:.1f}s"
         summary = (
             f"Completed {len(job['batches'])} batch(es): "
             f"{job['files_done']} files ({job['bytes_done'] / (1024*1024):.2f} MiB), "
-            f"{job['scanned_files']} scanned"
+            f"{job['scanned_files']} scanned{spd_part}"
         )
     else:
         final_status = "error"
@@ -1086,6 +1109,19 @@ async def _execute_batch_job(
         await _send_backup_alert(profile_name, final_status, f"{src_summary} -> {dst_summary}\n{summary}")
     except Exception:
         pass
+
+
+def _prune_active_jobs(max_finished: int = 40) -> None:
+    finished = [
+        (jid, j.get("finished_at") or j.get("started_at") or "")
+        for jid, j in ACTIVE_JOBS.items()
+        if j.get("status") != "running"
+    ]
+    if len(finished) <= max_finished:
+        return
+    finished.sort(key=lambda x: x[1], reverse=True)
+    for jid, _ in finished[max_finished:]:
+        ACTIVE_JOBS.pop(jid, None)
 
 
 def _start_batch_sync_task(
@@ -1129,6 +1165,8 @@ def _start_batch_sync_task(
             "bytes_total": 0,
             "percent": 0.0,
             "speed_bps": 0.0,
+            "avg_speed_bps": 0.0,
+            "elapsed_sec": 0.0,
             "eta_sec": None,
             "errors": 0,
             "phase": "queued",
@@ -1138,6 +1176,7 @@ def _start_batch_sync_task(
             "summary": "Waiting in queue...",
         })
 
+    _prune_active_jobs()
     ACTIVE_JOBS[job_id] = {
         "job_id": job_id,
         "profile_id": profile_id,
@@ -1155,6 +1194,8 @@ def _start_batch_sync_task(
         "files_total": 0,
         "scanned_files": sum(b["pre_scan_files"] for b in batches),
         "speed_bps": 0.0,
+        "avg_speed_bps": 0.0,
+        "elapsed_sec": 0.0,
         "eta_sec": None,
         "errors": 0,
         "current_file": "",
@@ -1518,7 +1559,8 @@ class BatchPairItem(BaseModel):
 
 class BatchRunRequest(BaseModel):
     batch_name: str = "Multi-Folder Batch Backup"
-    items: list[BatchPairItem] = Field(..., min_length=1, max_length=30)
+    profile_id: str | None = None
+    items: list[BatchPairItem] = Field(..., min_length=1, max_length=100)
     excludes: str = ""
     includes: str = ""
     min_size: str = ""
@@ -2091,17 +2133,71 @@ async def download_single_file(remote: str, path: str):
 
 # ---------- Dual-Pane Compare & Run ----------
 
-@app.post("/api/compare", dependencies=[Depends(require_auth)])
-async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:
-    src = _build_spec(req.source_remote, req.source_path)
-    dst = _build_spec(req.dest_remote, req.dest_path)
-    dry_mode = "copy" if req.mode == "twoway" else req.mode
+async def _list_remote_dest_files(dst_spec: str) -> set[str]:
+    try:
+        rc, out, _ = await _run_rclone_cmd(["lsf", "-R", "--files-only", dst_spec], timeout=35)
+        if rc != 0:
+            return set()
+        return {line.strip().lstrip("/") for line in out.splitlines() if line.strip()}
+    except Exception:
+        return set()
+
+
+async def _compare_single_pair(
+    source_remote: str,
+    source_path: str,
+    dest_remote: str,
+    dest_path: str,
+    mode: str,
+    excludes: str = "",
+    bwlimit: str = "",
+    checksum: bool = False,
+    includes: str = "",
+    min_size: str = "",
+    max_size: str = "",
+    max_age: str = "",
+    transfers: int = 4,
+) -> dict[str, Any]:
+    src = _build_spec(source_remote, source_path)
+    dst = _build_spec(dest_remote, dest_path)
+    if source_remote == "local":
+        sp = Path(source_path)
+        if not sp.exists():
+            return {
+                "status": "error",
+                "error": f"Source folder not found: {source_path}",
+                "source_spec": src,
+                "dest_spec": dst,
+                "mode": mode,
+                "total_changes": 0,
+                "copy_count": 0,
+                "update_count": 0,
+                "delete_count": 0,
+                "changes": [],
+                "note": "",
+            }
+        if not sp.is_dir():
+            return {
+                "status": "error",
+                "error": f"Source path is not a folder: {source_path}",
+                "source_spec": src,
+                "dest_spec": dst,
+                "mode": mode,
+                "total_changes": 0,
+                "copy_count": 0,
+                "update_count": 0,
+                "delete_count": 0,
+                "changes": [],
+                "note": "",
+            }
+    dry_mode = "copy" if mode == "twoway" else mode
     args = _build_sync_args(
-        src, dst, dry_mode, req.excludes, req.bwlimit, dry_run=True, checksum=req.checksum,
-        includes=req.includes, min_size=req.min_size, max_size=req.max_size, max_age=req.max_age, transfers=req.transfers,
+        src, dst, dry_mode, excludes, bwlimit, dry_run=True, checksum=checksum,
+        includes=includes, min_size=min_size, max_size=max_size, max_age=max_age, transfers=transfers,
     )
     rc, out, err = await _run_rclone_cmd(args, timeout=90)
     changes: list[dict[str, Any]] = []
+    err_msgs: list[str] = []
     for line in (out + "\n" + err).splitlines():
         line = line.strip()
         if not line:
@@ -2110,31 +2206,197 @@ async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:
             ev = json.loads(line)
             msg = str(ev.get("msg", ""))
             obj = str(ev.get("object", ""))
+            lvl = str(ev.get("level", "")).lower()
             if obj and ("Skipped copy" in msg or "Skipped update" in msg or "Skipped delete" in msg):
                 action = "DELETE" if "delete" in msg.lower() else ("UPDATE" if "update" in msg.lower() else "COPY")
                 changes.append({"action": action, "file": obj, "detail": msg})
+            elif lvl == "error" and msg:
+                err_msgs.append(f"{obj + ': ' if obj else ''}{msg}")
         except Exception:
+            if rc != 0 and ("error" in line.lower() or "failed" in line.lower() or "not found" in line.lower()):
+                err_msgs.append(line[:220])
             continue
+
+    if rc != 0:
+        err_detail = err_msgs[0] if err_msgs else (err.strip().splitlines()[-1][:220] if err.strip() else f"Compare failed (exit {rc})")
+        return {
+            "status": "error",
+            "error": err_detail,
+            "source_spec": src,
+            "dest_spec": dst,
+            "mode": mode,
+            "total_changes": 0,
+            "copy_count": 0,
+            "update_count": 0,
+            "delete_count": 0,
+            "changes": [],
+            "note": "",
+        }
+
+    # rclone --dry-run logs "Skipped copy" even when overwriting an existing destination file.
+    # Accurately reclassify existing destination files as UPDATE so Compare matches real sync behavior.
+    copy_candidates = [c for c in changes if c["action"] == "COPY"]
+    if copy_candidates:
+        if dest_remote == "local" and dest_path:
+            dst_base = Path(dest_path)
+            for c in copy_candidates:
+                rel_clean = c["file"].lstrip("/\\")
+                try:
+                    if (dst_base / rel_clean).exists():
+                        c["action"] = "UPDATE"
+                except Exception:
+                    pass
+        elif len(copy_candidates) <= 500:
+            remote_existing = await _list_remote_dest_files(dst)
+            if remote_existing:
+                for c in copy_candidates:
+                    if c["file"].lstrip("/") in remote_existing:
+                        c["action"] = "UPDATE"
+
     return {
-        "status": "ok" if rc == 0 else "warning",
+        "status": "ok",
+        "error": "",
         "source_spec": src,
         "dest_spec": dst,
-        "mode": req.mode,
+        "mode": mode,
         "total_changes": len(changes),
         "copy_count": sum(1 for c in changes if c["action"] == "COPY"),
         "update_count": sum(1 for c in changes if c["action"] == "UPDATE"),
         "delete_count": sum(1 for c in changes if c["action"] == "DELETE"),
-        "changes": changes[:200],
-        "note": "In Two-Way mode, preview shows Left -> Right changes; real run syncs both directions." if req.mode == "twoway" else "",
+        "changes": changes,
+        "note": "In Two-Way mode, preview shows Left -> Right changes; real run syncs both directions." if mode == "twoway" else "",
     }
+
+
+@app.post("/api/compare", dependencies=[Depends(require_auth)])
+async def compare_pair(req: SyncPairRequest) -> dict[str, Any]:
+    res = await _compare_single_pair(
+        req.source_remote,
+        req.source_path,
+        req.dest_remote,
+        req.dest_path,
+        req.mode,
+        excludes=req.excludes,
+        bwlimit=req.bwlimit,
+        checksum=req.checksum,
+        includes=req.includes,
+        min_size=req.min_size,
+        max_size=req.max_size,
+        max_age=req.max_age,
+        transfers=req.transfers,
+    )
+    if res.get("status") == "error":
+        raise HTTPException(status_code=400, detail=res.get("error") or "Compare failed")
+    res["changes"] = res["changes"][:300]
+    return res
+
+
+@app.post("/api/compare/batch", dependencies=[Depends(require_auth)])
+async def compare_batch(req: BatchRunRequest) -> dict[str, Any]:
+    sem = asyncio.Semaphore(6)
+
+    async def _run_one(idx: int, it: BatchPairItem) -> dict[str, Any]:
+        async with sem:
+            r = await _compare_single_pair(
+                it.source_remote,
+                it.source_path,
+                it.dest_remote,
+                it.dest_path,
+                it.mode,
+                excludes=req.excludes,
+                bwlimit=req.bwlimit,
+                checksum=req.checksum,
+                includes=req.includes,
+                min_size=req.min_size,
+                max_size=req.max_size,
+                max_age=req.max_age,
+                transfers=req.transfers,
+            )
+            main_folder = (it.source_path or it.source_remote).rstrip("/\\").split("/")[-1].split("\\")[-1] or it.source_remote
+            for c in r["changes"]:
+                c["batch_index"] = idx
+                c["main_folder"] = main_folder
+                c["source_spec"] = r["source_spec"]
+                c["dest_spec"] = r["dest_spec"]
+                c["mode"] = it.mode
+            return {
+                "batch_index": idx,
+                "main_folder": main_folder,
+                **r,
+            }
+
+    results = await asyncio.gather(*(_run_one(i, it) for i, it in enumerate(req.items, 1)))
+    all_changes: list[dict[str, Any]] = []
+    pair_summaries: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    for r in results:
+        all_changes.extend(r["changes"])
+        if r.get("status") == "error":
+            errors.append({
+                "batch_index": r["batch_index"],
+                "main_folder": r["main_folder"],
+                "source_spec": r["source_spec"],
+                "error": r.get("error") or "Compare failed",
+            })
+        pair_summaries.append({
+            "batch_index": r["batch_index"],
+            "main_folder": r["main_folder"],
+            "source_spec": r["source_spec"],
+            "dest_spec": r["dest_spec"],
+            "mode": r["mode"],
+            "status": r.get("status", "ok"),
+            "error": r.get("error", ""),
+            "total_changes": r["total_changes"],
+            "copy_count": r["copy_count"],
+            "update_count": r["update_count"],
+            "delete_count": r["delete_count"],
+        })
+
+    has_twoway = any(it.mode == "twoway" for it in req.items)
+    total_changes = len(all_changes)
+    return {
+        "status": "error" if errors else "ok",
+        "is_batch": True,
+        "batch_name": req.batch_name.strip() or f"Batch Compare ({len(req.items)} folders)",
+        "total_pairs": len(results),
+        "pairs_with_changes": sum(1 for p in pair_summaries if p["total_changes"] > 0),
+        "error_pairs": len(errors),
+        "errors": errors,
+        "total_changes": total_changes,
+        "copy_count": sum(p["copy_count"] for p in pair_summaries),
+        "update_count": sum(p["update_count"] for p in pair_summaries),
+        "delete_count": sum(p["delete_count"] for p in pair_summaries),
+        "pair_summaries": pair_summaries,
+        "changes": all_changes[:500],
+        "truncated": max(0, total_changes - 500),
+        "note": "In Two-Way mode, preview shows Left -> Right changes; real run syncs both directions." if has_twoway else "",
+    }
+
+
+def _resolve_profile_id_by_name(profile_id: str | None, name: str) -> str | None:
+    if profile_id:
+        return profile_id
+    clean = (name or "").strip()
+    if not clean or clean in ("Quick Sync", "Multi-Folder Batch", "Multi-Folder Batch Backup"):
+        return None
+    try:
+        with _db() as conn:
+            row = conn.execute(
+                "SELECT id FROM sync_profiles WHERE name = ? ORDER BY created_at DESC LIMIT 1",
+                (clean,),
+            ).fetchone()
+            return row["id"] if row else None
+    except Exception:
+        return None
 
 
 @app.post("/api/jobs/run", dependencies=[Depends(require_auth)])
 async def run_sync(req: SyncPairRequest) -> dict[str, Any]:
     src = _build_spec(req.source_remote, req.source_path)
     dst = _build_spec(req.dest_remote, req.dest_path)
+    resolved_pid = _resolve_profile_id_by_name(req.profile_id, req.profile_name)
     job = _start_sync_task(
-        req.profile_id,
+        resolved_pid,
         req.profile_name,
         src,
         dst,
@@ -2174,9 +2436,11 @@ async def run_batch_sync(req: BatchRunRequest) -> dict[str, Any]:
             "dest_spec": dst,
             "mode": it.mode,
         })
+    bname = req.batch_name.strip() or "Multi-Folder Batch"
+    resolved_pid = _resolve_profile_id_by_name(req.profile_id, bname)
     job = _start_batch_sync_task(
-        profile_id=None,
-        profile_name=req.batch_name.strip() or "Multi-Folder Batch",
+        profile_id=resolved_pid,
+        profile_name=bname,
         raw_items=resolved_items,
         excludes=req.excludes,
         bwlimit=req.bwlimit,
@@ -2197,7 +2461,7 @@ async def run_batch_sync(req: BatchRunRequest) -> dict[str, Any]:
 @app.get("/api/jobs/active", dependencies=[Depends(require_auth)])
 async def get_active_jobs() -> dict[str, Any]:
     jobs = [
-        {k: v for k, v in j.items() if k != "proc"}
+        {k: v for k, v in j.items() if k != "proc" and not k.startswith("_")}
         for j in sorted(ACTIVE_JOBS.values(), key=lambda x: x["started_at"], reverse=True)[:10]
     ]
     return {"status": "ok", "jobs": jobs}
@@ -5167,6 +5431,11 @@ class IntegrityCheckRequest(BaseModel):
     one_way: bool = False
 
 
+class BatchIntegrityCheckRequest(BaseModel):
+    items: list[BatchPairItem] = Field(..., min_length=1, max_length=100)
+    one_way: bool = False
+
+
 class DedupeRequest(BaseModel):
     remote: str
     path: str = ""
@@ -5329,6 +5598,10 @@ def _create_dedup_snapshot_sync(
 
 
 def _list_dedup_snapshots_sync(repo_dir: Path) -> dict[str, Any]:
+    if not repo_dir.exists():
+        raise FileNotFoundError(f"Snapshot repository folder not found: {repo_dir}")
+    if not repo_dir.is_dir():
+        raise ValueError(f"Snapshot repository path is not a folder: {repo_dir}")
     snaps_dir = repo_dir / "snapshots"
     chunks_dir = repo_dir / "chunks"
     snaps: list[dict[str, Any]] = []
@@ -5409,8 +5682,12 @@ def _restore_dedup_snapshot_sync(repo_dir: Path, snap_id: str, restore_dir: Path
 
 
 def _verify_dedup_repo_sync(repo_dir: Path, password: str = "") -> dict[str, Any]:
+    if not repo_dir.exists() or not repo_dir.is_dir():
+        raise FileNotFoundError(f"Snapshot repository folder not found: {repo_dir}")
     snaps_dir = repo_dir / "snapshots"
     chunks_dir = repo_dir / "chunks"
+    if not snaps_dir.exists() and not chunks_dir.exists():
+        raise ValueError(f"Not an initialized snapshot repository (no snapshots/chunks found in {repo_dir})")
     ref_plain: set[str] = set()
     ref_enc: set[str] = set()
     snap_count = 0
@@ -5457,10 +5734,12 @@ def _prune_dedup_repo_sync(
     keep_weekly: int = 0,
     keep_monthly: int = 0,
 ) -> dict[str, Any]:
+    if not repo_dir.exists() or not repo_dir.is_dir():
+        raise FileNotFoundError(f"Snapshot repository folder not found: {repo_dir}")
     snaps_dir = repo_dir / "snapshots"
     chunks_dir = repo_dir / "chunks"
     if not snaps_dir.exists():
-        return {"pruned_snapshots": 0, "pruned_chunks": 0, "freed_bytes": 0, "kept_snapshots": 0}
+        raise ValueError(f"Not an initialized snapshot repository (no snapshots found in {repo_dir})")
     if keep_last <= 0 and keep_daily <= 0 and keep_weekly <= 0 and keep_monthly <= 0:
         raise ValueError("Specify at least one retention count (keep_last, keep_daily, keep_weekly, or keep_monthly)")
 
@@ -5583,8 +5862,13 @@ async def api_snapshot_create(req: SnapshotCreateRequest) -> dict[str, Any]:
 @app.post("/api/snapshots/list", dependencies=[Depends(require_auth)])
 async def api_snapshot_list(req: SnapshotRepoRequest) -> dict[str, Any]:
     repo = _is_allowed_local(req.repo_path)
-    data = await asyncio.to_thread(_list_dedup_snapshots_sync, repo)
-    return {"status": "ok", "repo_path": str(repo), **data}
+    try:
+        data = await asyncio.to_thread(_list_dedup_snapshots_sync, repo)
+        return {"status": "ok", "repo_path": str(repo), **data}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/snapshots/restore", dependencies=[Depends(require_auth)])
@@ -5621,19 +5905,42 @@ async def api_snapshot_prune(req: SnapshotPruneRequest) -> dict[str, Any]:
 
 # ---------- Backup Integrity Check (rclone check / cryptcheck) ----------
 
-@app.post("/api/tools/check", dependencies=[Depends(require_auth)])
-async def api_tools_check(req: IntegrityCheckRequest) -> dict[str, Any]:
-    src = _build_spec(req.source_remote, req.source_path)
-    dst = _build_spec(req.dest_remote, req.dest_path)
+def _is_rclone_check_summary_line(obj: str, msg: str) -> bool:
+    ml = msg.lower().strip()
+    if re.search(r"\b\d+\s+differences?\s+found\b", ml):
+        return True
+    if re.search(r"\b\d+\s+errors?\s+while\s+checking\b", ml):
+        return True
+    if ml.startswith("failed to check") or ml.startswith("failed to cryptcheck"):
+        return True
+    if ml.startswith("matching files") or re.search(r"^\d+\s+matching\s+files", ml):
+        return True
+    if not obj and ("differences found" in ml or "could not check" in ml):
+        return True
+    return False
+
+
+async def _check_single_pair(
+    source_remote: str,
+    source_path: str,
+    dest_remote: str,
+    dest_path: str,
+    one_way: bool = False,
+) -> dict[str, Any]:
+    src = _build_spec(source_remote, source_path)
+    dst = _build_spec(dest_remote, dest_path)
     rem_types = {r["name"]: r["type"] for r in _list_rclone_remotes()}
-    use_cryptcheck = rem_types.get(req.dest_remote) == "crypt" or rem_types.get(req.source_remote) == "crypt"
+    use_cryptcheck = rem_types.get(dest_remote) == "crypt" or rem_types.get(source_remote) == "crypt"
     subcmd = "cryptcheck" if use_cryptcheck else "check"
     args = [subcmd, src, dst, "--use-json-log"]
-    if req.one_way:
+    if one_way:
         args.append("--one-way")
     rc, out, err = await _run_rclone_cmd(args, timeout=180)
     diffs: list[str] = []
+    diff_items: list[dict[str, Any]] = []
     matching = 0
+    src_norm = (source_path or src).rstrip("/\\")
+    dst_norm = (dest_path or dst).rstrip("/\\")
     for line in (out + "\n" + err).splitlines():
         line = line.strip()
         if not line:
@@ -5647,18 +5954,108 @@ async def api_tools_check(req: IntegrityCheckRequest) -> dict[str, Any]:
                 m = re.search(r"(\d+)\s+matching files", msg)
                 if m:
                     matching = int(m.group(1))
+            if _is_rclone_check_summary_line(obj, msg):
+                continue
             if lvl in ("error", "warning") or "differ" in msg.lower() or "not in" in msg.lower():
+                ml = msg.lower()
+                if "file not in" in ml:
+                    if (src_norm and src_norm in msg) or (src and src in msg):
+                        kind = "extra_in_dest"
+                    elif (dst_norm and dst_norm in msg) or (dst and dst in msg):
+                        kind = "missing_in_dest"
+                    else:
+                        kind = "missing_in_dest"
+                elif "differ" in ml:
+                    kind = "mismatch"
+                else:
+                    kind = "error"
                 diffs.append(f"{obj + ': ' if obj else ''}{msg}")
+                diff_items.append({
+                    "file": obj or "(general)",
+                    "kind": kind,
+                    "detail": msg,
+                })
         except Exception:
             continue
     return {
-        "status": "ok" if rc == 0 else "mismatch",
+        "status": "ok" if rc == 0 and len(diff_items) == 0 else "mismatch",
         "command": subcmd,
         "source_spec": src,
         "dest_spec": dst,
         "matching_files": matching,
-        "differences_count": len(diffs),
+        "differences_count": len(diff_items),
         "differences": diffs[:120],
+        "diff_items": diff_items[:120],
+    }
+
+
+@app.post("/api/tools/check", dependencies=[Depends(require_auth)])
+async def api_tools_check(req: IntegrityCheckRequest) -> dict[str, Any]:
+    return await _check_single_pair(
+        req.source_remote,
+        req.source_path,
+        req.dest_remote,
+        req.dest_path,
+        one_way=req.one_way,
+    )
+
+
+@app.post("/api/tools/check/batch", dependencies=[Depends(require_auth)])
+async def api_tools_check_batch(req: BatchIntegrityCheckRequest) -> dict[str, Any]:
+    sem = asyncio.Semaphore(6)
+
+    async def _run_one(idx: int, it: BatchPairItem) -> dict[str, Any]:
+        async with sem:
+            r = await _check_single_pair(
+                it.source_remote,
+                it.source_path,
+                it.dest_remote,
+                it.dest_path,
+                one_way=req.one_way,
+            )
+            main_folder = (it.source_path or it.source_remote).rstrip("/\\").split("/")[-1].split("\\")[-1] or it.source_remote
+            for d in r["diff_items"]:
+                d["batch_index"] = idx
+                d["main_folder"] = main_folder
+                d["source_spec"] = r["source_spec"]
+                d["dest_spec"] = r["dest_spec"]
+            return {
+                "batch_index": idx,
+                "main_folder": main_folder,
+                **r,
+            }
+
+    results = await asyncio.gather(*(_run_one(i, it) for i, it in enumerate(req.items, 1)))
+    all_items: list[dict[str, Any]] = []
+    all_diffs: list[str] = []
+    pair_summaries: list[dict[str, Any]] = []
+    for r in results:
+        all_items.extend(r["diff_items"])
+        all_diffs.extend(f"[B{r['batch_index']} {r['main_folder']}] {x}" for x in r["differences"])
+        pair_summaries.append({
+            "batch_index": r["batch_index"],
+            "main_folder": r["main_folder"],
+            "source_spec": r["source_spec"],
+            "dest_spec": r["dest_spec"],
+            "status": r["status"],
+            "matching_files": r["matching_files"],
+            "differences_count": r["differences_count"],
+        })
+
+    total_diffs = len(all_items)
+    verified_pairs = sum(1 for p in pair_summaries if p["status"] == "ok")
+    return {
+        "status": "ok" if total_diffs == 0 and verified_pairs == len(results) else "mismatch",
+        "is_batch": True,
+        "command": "check",
+        "total_pairs": len(results),
+        "verified_pairs": verified_pairs,
+        "mismatch_pairs": len(results) - verified_pairs,
+        "matching_files": sum(p["matching_files"] for p in pair_summaries),
+        "differences_count": total_diffs,
+        "pair_summaries": pair_summaries,
+        "differences": all_diffs[:250],
+        "diff_items": all_items[:250],
     }
 
 
@@ -5666,6 +6063,11 @@ async def api_tools_check(req: IntegrityCheckRequest) -> dict[str, Any]:
 
 @app.post("/api/tools/dedupe", dependencies=[Depends(require_auth)])
 async def api_tools_dedupe(req: DedupeRequest) -> dict[str, Any]:
+    if req.remote == "local" and not req.path.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="For Local Computer, enter a specific folder path to scan (e.g. /mnt/2401/1)",
+        )
     spec = _build_spec(req.remote, req.path)
     args = ["dedupe", spec, "--dedupe-mode", req.mode, "-v"]
     if req.dry_run:
