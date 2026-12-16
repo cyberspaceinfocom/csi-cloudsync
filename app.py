@@ -549,7 +549,11 @@ async def _watch_oauth_session(sid: str) -> None:
                 sess["status"] = "completed"
             else:
                 sess["status"] = "failed"
-                sess["error"] = "OAuth did not complete. Please try again."
+                err_lines = [
+                    l.strip() for l in sess.get("raw_output", "").splitlines()
+                    if l.strip() and any(k in l.lower() for k in ("error", "failed", "address already in use", "denied"))
+                ]
+                sess["error"] = err_lines[-1][:240] if err_lines else "OAuth did not complete. Please try again."
     except asyncio.TimeoutError:
         try:
             proc.kill()
@@ -1436,6 +1440,15 @@ async def lifespan(_app: FastAPI):
                     proc.terminate()
                 except Exception:
                     pass
+            if not IS_WINDOWS and m.get("mount_point"):
+                for umnt in ("fusermount3", "fusermount", "umount"):
+                    if shutil.which(umnt):
+                        cmd = [umnt, "-u", m["mount_point"]] if "fusermount" in umnt else [umnt, m["mount_point"]]
+                        try:
+                            subprocess.run(cmd, timeout=5, capture_output=True)
+                            break
+                        except Exception:
+                            pass
 
 
 app = FastAPI(title=APP_TITLE, version="1.0", lifespan=lifespan)
@@ -1711,11 +1724,24 @@ async def get_rclone_providers() -> dict[str, Any]:
     return {"status": "ok", "count": len(_PROVIDERS_CACHE), "providers": _PROVIDERS_CACHE}
 
 
+def _validate_remote_name(raw_name: str, label: str = "Account name") -> str:
+    name = (raw_name or "").strip()
+    if not VALID_REMOTE_NAME.match(name):
+        raise HTTPException(status_code=400, detail=f"{label} must be 2-40 chars (letters, numbers, _, -)")
+    if name.lower() == "local":
+        raise HTTPException(status_code=400, detail="'local' is reserved for This Computer — choose another account name")
+    return name
+
+
+def _clean_rclone_err(err: str, limit: int = 300) -> str:
+    cleaned = re.split(r"\r?\nUsage:\s*\r?\n", err or "", maxsplit=1)[0].strip()
+    return (cleaned or (err or "").strip())[:limit]
+
+
 @app.post("/api/remotes/generic", dependencies=[Depends(require_auth)])
 async def create_generic_remote(req: GenericRemoteCreateRequest) -> dict[str, Any]:
-    name = req.name.strip()
-    if not VALID_REMOTE_NAME.match(name):
-        raise HTTPException(status_code=400, detail="Name must be 2-40 chars (letters, numbers, _, -)")
+    name = _validate_remote_name(req.name)
+    existed_before = any(r["name"] == name for r in _list_rclone_remotes())
     prov_data = await get_rclone_providers()
     valid_providers = {p["name"] for p in prov_data["providers"]}
     if req.provider not in valid_providers:
@@ -1731,7 +1757,9 @@ async def create_generic_remote(req: GenericRemoteCreateRequest) -> dict[str, An
         args.append(f"{ks}={vs}")
     rc, _, err = await _run_rclone_cmd(args, timeout=25)
     if rc != 0:
-        raise HTTPException(status_code=400, detail=f"Failed to save {req.provider} account: {err[:300]}")
+        if not existed_before:
+            await _run_rclone_cmd(["config", "delete", name], timeout=10)
+        raise HTTPException(status_code=400, detail=f"Failed to save {req.provider} account: {_clean_rclone_err(err)}")
     return {"status": "ok", "name": name, "type": req.provider, "remotes": _list_rclone_remotes()}
 
 
@@ -1742,9 +1770,8 @@ async def get_remotes() -> dict[str, Any]:
 
 @app.post("/api/remotes/create", dependencies=[Depends(require_auth)])
 async def create_remote(req: RemoteCreateRequest) -> dict[str, Any]:
-    name = req.name.strip()
-    if not VALID_REMOTE_NAME.match(name):
-        raise HTTPException(status_code=400, detail="Name must be 2-40 chars (letters, numbers, _, -)")
+    name = _validate_remote_name(req.name)
+    existed_before = any(r["name"] == name for r in _list_rclone_remotes())
     args = ["config", "create", name, req.type, "--non-interactive"]
     if req.type == "sftp":
         if not req.host or not req.user:
@@ -1843,26 +1870,31 @@ async def create_remote(req: RemoteCreateRequest) -> dict[str, Any]:
 
     rc, _, err = await _run_rclone_cmd(args, timeout=20)
     if rc != 0:
-        raise HTTPException(status_code=400, detail=f"Failed to save account: {err[:300]}")
+        if not existed_before:
+            await _run_rclone_cmd(["config", "delete", name], timeout=10)
+        raise HTTPException(status_code=400, detail=f"Failed to save account: {_clean_rclone_err(err)}")
     return {"status": "ok", "name": name, "type": req.type, "remotes": _list_rclone_remotes()}
 
 
 @app.post("/api/oauth/start", dependencies=[Depends(require_auth)])
 async def oauth_start(req: OAuthStartRequest) -> dict[str, Any]:
-    name = req.name.strip()
-    if not VALID_REMOTE_NAME.match(name):
-        raise HTTPException(status_code=400, detail="Account name must be 2-40 chars (letters, numbers, _, -)")
+    name = _validate_remote_name(req.name)
     if req.provider not in OAUTH_PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {req.provider}")
-    # Cancel any existing pending OAuth process so port 53682 is free
+    # Cancel any existing pending OAuth process and wait briefly so port 53682 is free
     for old_sid, old in list(OAUTH_SESSIONS.items()):
         proc = old.get("proc")
         if proc and proc.returncode is None:
             try:
                 proc.kill()
+                await asyncio.wait_for(proc.wait(), timeout=2)
             except Exception:
                 pass
             old["status"] = "cancelled"
+    if len(OAUTH_SESSIONS) > 20:
+        for old_sid in list(OAUTH_SESSIONS.keys())[:-20]:
+            if OAUTH_SESSIONS[old_sid].get("status") != "waiting_login":
+                OAUTH_SESSIONS.pop(old_sid, None)
 
     sid = f"oauth_{uuid.uuid4().hex[:10]}"
     proc = await asyncio.create_subprocess_exec(
@@ -1920,9 +1952,7 @@ async def oauth_status(sid: str) -> dict[str, Any]:
 
 @app.post("/api/oauth/manual", dependencies=[Depends(require_auth)])
 async def oauth_manual(req: OAuthManualTokenRequest) -> dict[str, Any]:
-    name = req.name.strip()
-    if not VALID_REMOTE_NAME.match(name):
-        raise HTTPException(status_code=400, detail="Invalid account name")
+    name = _validate_remote_name(req.name)
     if req.provider not in OAUTH_PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Unsupported OAuth provider: {req.provider}")
     tok = _extract_oauth_token_json(req.token_json) or req.token_json.strip()
@@ -1951,9 +1981,7 @@ async def test_remote(name: str) -> dict[str, Any]:
 
 @app.post("/api/remotes/crypt", dependencies=[Depends(require_auth)])
 async def create_crypt_remote(req: CryptCreateRequest) -> dict[str, Any]:
-    name = req.name.strip()
-    if not VALID_REMOTE_NAME.match(name):
-        raise HTTPException(status_code=400, detail="Invalid vault name (2-40 chars: letters, numbers, _, -)")
+    name = _validate_remote_name(req.name, "Vault name")
     remotes = {r["name"] for r in _list_rclone_remotes()}
     if req.base_remote not in remotes:
         raise HTTPException(status_code=404, detail=f"Base cloud account '{req.base_remote}' not found")
@@ -2001,9 +2029,27 @@ async def remote_about(name: str, path: str = "") -> dict[str, Any]:
 
 @app.delete("/api/remotes/{name}", dependencies=[Depends(require_auth)])
 async def delete_remote(name: str) -> dict[str, Any]:
-    rc, _, err = await _run_rclone_cmd(["config", "delete", name], timeout=15)
+    clean_name = _validate_remote_name(name)
+    remotes = {r["name"] for r in _list_rclone_remotes()}
+    if clean_name not in remotes:
+        raise HTTPException(status_code=404, detail=f"Account '{clean_name}' not found")
+    # Unmount any active FUSE mounts tied to this remote before deleting config
+    for mid, m in list(ACTIVE_MOUNTS.items()):
+        if m.get("remote") == clean_name:
+            try:
+                await api_stop_mount(mid)
+            except Exception:
+                pass
+    rc, _, err = await _run_rclone_cmd(["config", "delete", clean_name], timeout=15)
     if rc != 0:
-        raise HTTPException(status_code=400, detail=err[:200])
+        raise HTTPException(status_code=400, detail=_clean_rclone_err(err, 200))
+    # Clean up any stored SFTP private key file for this remote
+    kfile = DATA_DIR / "keys" / f"{clean_name}.pem"
+    try:
+        if kfile.exists():
+            kfile.unlink(missing_ok=True)
+    except Exception:
+        pass
     return {"status": "ok", "remotes": _list_rclone_remotes()}
 
 
@@ -2057,6 +2103,9 @@ async def browse_folders(req: BrowseRequest) -> dict[str, Any]:
         return {"status": "ok", "remote": "local", "path": str(target), "parent": parent, "entries": entries[:300]}
 
     # Cloud / Remote browse via rclone lsjson
+    remotes = {r["name"] for r in _list_rclone_remotes()}
+    if rem not in remotes:
+        raise HTTPException(status_code=404, detail=f"Account '{rem}' not found")
     clean_p = (req.path or "").strip().strip("/")
     spec = f"{rem}:{clean_p}"
     args = ["lsjson", spec, "--fast-list"]
@@ -2106,13 +2155,26 @@ async def download_single_file(remote: str, path: str):
         return FileResponse(path=str(target), filename=target.name)
 
     spec = _build_spec(rem, path)
-    fname = os.path.basename(path.strip().rstrip("/")) or "download.bin"
+    # Verify remote file exists and is not a directory before returning 200 StreamingResponse
+    st_rc, st_out, st_err = await _run_rclone_cmd(["lsjson", "--stat", spec], timeout=20)
+    if st_rc != 0:
+        raise HTTPException(status_code=404, detail=f"File not found on {rem}: {_clean_rclone_err(st_err, 200)}")
+    try:
+        st_info = json.loads(st_out or "{}")
+        if st_info.get("IsDir"):
+            raise HTTPException(status_code=400, detail="Cannot download a folder — select a file")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+    raw_fname = os.path.basename(path.strip().rstrip("/")) or "download.bin"
+    fname = re.sub(r'[\r\n"\\]+', "_", raw_fname)
 
     async def _stream_rclone_cat():
         proc = await asyncio.create_subprocess_exec(
             RCLONE_BIN, "cat", spec,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
             env=_rclone_env(),
         )
         assert proc.stdout is not None
@@ -6110,37 +6172,73 @@ async def api_start_mount(req: MountStartRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Select a cloud or remote account to mount")
     spec = _build_spec(req.remote, req.remote_path)
     mp = _is_allowed_local(req.mount_point)
+    mp_str = str(mp)
+    for existing in ACTIVE_MOUNTS.values():
+        eproc = existing.get("proc")
+        if existing.get("mount_point") == mp_str and eproc is not None and eproc.returncode is None:
+            raise HTTPException(status_code=400, detail=f"Mount folder is already mounted: {mp_str}")
     mp.mkdir(parents=True, exist_ok=True)
-    args = ["mount", spec, str(mp), "--vfs-cache-mode", "full", "--dir-cache-time", "30s"]
+    try:
+        if any(mp.iterdir()):
+            raise HTTPException(status_code=400, detail=f"Mount folder must be empty before mounting: {mp_str}")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+    args = ["mount", spec, mp_str, "--vfs-cache-mode", "full", "--dir-cache-time", "30s"]
     if req.read_only:
         args.append("--read-only")
     proc = await asyncio.create_subprocess_exec(
         RCLONE_BIN,
         *args,
-        stdout=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         env=_rclone_env(),
     )
-    await asyncio.sleep(1.5)
-    if proc.returncode is not None:
-        _, err_b = await proc.communicate()
-        err_msg = err_b.decode("utf-8", "replace").strip()
-        raise HTTPException(
-            status_code=400,
-            detail=f"Mount failed (ensure FUSE/WinFsp/macFUSE is installed): {err_msg[:300]}",
-        )
     mid = f"mnt_{uuid.uuid4().hex[:8]}"
-    ACTIVE_MOUNTS[mid] = {
+    mount_rec: dict[str, Any] = {
         "id": mid,
         "remote": req.remote,
         "remote_path": req.remote_path,
-        "mount_point": str(mp),
+        "mount_point": mp_str,
         "read_only": req.read_only,
         "started_at": _utc_now(),
         "proc": proc,
         "error": "",
     }
-    return {"status": "mounted", "id": mid, "mount_point": str(mp)}
+    err_tail: list[str] = []
+
+    async def _drain_mount_stderr() -> None:
+        assert proc.stderr is not None
+        try:
+            while True:
+                line_b = await proc.stderr.readline()
+                if not line_b:
+                    break
+                txt = line_b.decode("utf-8", "replace").strip()
+                if txt:
+                    err_tail.append(txt[:240])
+                    if len(err_tail) > 20:
+                        del err_tail[:-20]
+                    mount_rec["error"] = err_tail[-1]
+        except Exception:
+            pass
+
+    drain_task = asyncio.create_task(_drain_mount_stderr())
+    await asyncio.sleep(1.5)
+    if proc.returncode is not None:
+        try:
+            await asyncio.wait_for(drain_task, timeout=1.0)
+        except Exception:
+            pass
+        err_msg = " | ".join(err_tail[-3:]) or f"exit code {proc.returncode}"
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mount failed (ensure FUSE/WinFsp/macFUSE is installed): {err_msg[:300]}",
+        )
+    mount_rec["_drain_task"] = drain_task
+    ACTIVE_MOUNTS[mid] = mount_rec
+    return {"status": "mounted", "id": mid, "mount_point": mp_str}
 
 
 @app.post("/api/mounts/{mid}/stop", dependencies=[Depends(require_auth)])
