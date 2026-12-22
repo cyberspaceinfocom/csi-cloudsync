@@ -12,6 +12,8 @@ services:
       - TZ=UTC
       - CLOUDSYNC_DATA_DIR=/app/data
       - RCLONE_CONFIG=/root/.config/rclone/rclone.conf
+      # For shared/LAN Docker servers, set CLOUDSYNC_PASSWORD & CLOUDSYNC_SECRET in .env
+      - CLOUDSYNC_DISABLE_HOOKS=${CLOUDSYNC_DISABLE_HOOKS:-0}
     volumes:
       - ./data:/app/data
       - ${HOME}/.config/rclone:/root/.config/rclone

@@ -692,6 +692,7 @@ async def _run_hook_cmd(cmd_str: str, label: str, log_lines: list[str]) -> int:
         log_lines.append(f"[{label}] Skipped (CLOUDSYNC_DISABLE_HOOKS=1)")
         return 0
     log_lines.append(f"[{label}] Running hook: {clean}")
+    proc = None
     try:
         proc = await asyncio.create_subprocess_shell(
             clean,
@@ -706,7 +707,22 @@ async def _run_hook_cmd(cmd_str: str, label: str, log_lines: list[str]) -> int:
         rc = proc.returncode or 0
         log_lines.append(f"[{label}] Finished with exit code {rc}")
         return rc
+    except asyncio.TimeoutError:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+        log_lines.append(f"[{label}] Hook timed out after 300s and was terminated")
+        return 124
     except Exception as exc:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
         log_lines.append(f"[{label}] Hook error: {exc}")
         return 1
 
@@ -2134,10 +2150,11 @@ async def browse_folders(req: BrowseRequest) -> dict[str, Any]:
 
 @app.post("/api/mkdir", dependencies=[Depends(require_auth)])
 async def create_folder(req: MkdirRequest) -> dict[str, Any]:
-    spec = _build_spec(req.remote, req.path)
     if req.remote == "local":
-        Path(spec).mkdir(parents=True, exist_ok=True)
-        return {"status": "ok", "path": spec}
+        target = _is_allowed_local(req.path)
+        target.mkdir(parents=True, exist_ok=True)
+        return {"status": "ok", "path": str(target)}
+    spec = _build_spec(req.remote, req.path)
     rc, _, err = await _run_rclone_cmd(["mkdir", spec], timeout=20)
     if rc != 0:
         raise HTTPException(status_code=400, detail=err[:240])
