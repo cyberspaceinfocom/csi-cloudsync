@@ -79,22 +79,29 @@ cat > "${WIN_DIR}/Install-AutoStart.bat" << 'WINEOF'
 @echo off
 setlocal
 set "APPDIR=%~dp0"
-set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
-set "VBS=%STARTUP%\CSI-CloudSync.vbs"
+set "PYTHONW=%APPDIR%.venv\Scripts\pythonw.exe"
 
-(
-echo Set WshShell = CreateObject("WScript.Shell"^)
-echo WshShell.CurrentDirectory = "%APPDIR:~0,-1%"
-echo WshShell.Run """%APPDIR%.venv\Scripts\pythonw.exe"" -m uvicorn app:app --host 127.0.0.1 --port 8091", 0, False
-) > "%VBS%"
+if not exist "%PYTHONW%" (
+    echo Please run Start-CSI-CloudSync.bat once first to initialize the environment.
+    pause
+    exit /b 1
+)
 
-echo [OK] CSI CloudSync will now start silently in the background on Windows login!
-echo Open http://127.0.0.1:8091 anytime.
+REM Use native Windows Scheduled Task instead of a hidden .vbs file
+REM (avoids Avast/Defender VBS:Malware-gen false positives).
+schtasks /create /tn "CSI-CloudSync-AutoStart" /tr "\"%PYTHONW%\" -m uvicorn app:app --app-dir \"%APPDIR:~0,-1%\" --host 127.0.0.1 --port 8091" /sc ONLOGON /rl LIMITED /f >nul 2>&1
+if errorlevel 1 (
+    echo [WARN] Could not register Scheduled Task. Try running as Administrator.
+) else (
+    echo [OK] CSI CloudSync will now start silently in the background on Windows login!
+    echo Open http://127.0.0.1:8091 anytime.
+)
 pause
 WINEOF
 
 cat > "${WIN_DIR}/Uninstall-AutoStart.bat" << 'WINEOF'
 @echo off
+schtasks /delete /tn "CSI-CloudSync-AutoStart" /f >nul 2>&1
 del /f /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\CSI-CloudSync.vbs" 2>nul
 echo [OK] Auto-start removed.
 pause

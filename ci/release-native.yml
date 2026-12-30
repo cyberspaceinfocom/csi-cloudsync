@@ -10,22 +10,25 @@ permissions:
   contents: write
 
 jobs:
-  build-windows-exe:
+  build-windows-installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Download rclone.exe & build standalone EXE
+
+      - name: Download rclone.exe & build --onedir Windows package (AV-friendly)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path bin | Out-Null
           Invoke-WebRequest -Uri "https://downloads.rclone.org/rclone-current-windows-amd64.zip" -OutFile "rclone.zip"
           Expand-Archive -Path "rclone.zip" -DestinationPath "rclone_ext" -Force
           Copy-Item "rclone_ext\rclone-*-windows-amd64\rclone.exe" "bin\rclone.exe"
+
           python -m pip install --upgrade pip pyinstaller
           pip install -r requirements.txt
+
           @"
           import threading, time, webbrowser, uvicorn
           import app as cloudsync_app
@@ -38,9 +41,47 @@ jobs:
               threading.Thread(target=open_browser, daemon=True).start()
               uvicorn.run(cloudsync_app.app, host="127.0.0.1", port=8091)
           "@ | Set-Content launcher.py
-          pyinstaller --onefile --name "CSI-CloudSync-Windows-Standalone" --add-data "templates;templates" --add-binary "bin\rclone.exe;bin" launcher.py
-      - name: Upload standalone EXE to GitHub Release
+
+          # Use --onedir + --noupx + Windows PE version metadata to avoid Avast/Defender
+          # CyberCapture & --onefile %TEMP% self-extraction false positives.
+          pyinstaller `
+            --onedir `
+            --noupx `
+            --noconfirm `
+            --clean `
+            --name "CSI-CloudSync" `
+            --version-file "ci/windows-version-info.txt" `
+            --add-data "templates;templates" `
+            --add-binary "bin\rclone.exe;bin" `
+            launcher.py
+
+      - name: Optional Code Signing (if SIGN_CERT_BASE64 secret is configured)
+        if: ${{ env.SIGN_CERT_BASE64 != '' }}
+        shell: pwsh
+        env:
+          SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
+          SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: |
+          [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:SIGN_CERT_BASE64))
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          & $signtool sign /f cert.pfx /p $env:SIGN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\CSI-CloudSync\CSI-CloudSync.exe"
+          Remove-Item cert.pfx -Force
+
+      - name: Build Inno Setup Installer & Portable ZIP + SHA256SUMS
+        shell: pwsh
+        run: |
+          iscc "ci\csi-cloudsync.iss"
+          Compress-Archive -Path "dist\CSI-CloudSync\*" -DestinationPath "dist\CSI-CloudSync-Windows-Portable.zip" -Force
+
+          Get-FileHash "dist\CSI-CloudSync-Setup-*.exe", "dist\CSI-CloudSync-Windows-Portable.zip" -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content "dist\SHA256SUMS.txt"
+
+      - name: Upload Windows Installer & Portable ZIP to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/CSI-CloudSync-Windows-Standalone.exe
+          files: |
+            dist/CSI-CloudSync-Setup-*.exe
+            dist/CSI-CloudSync-Windows-Portable.zip
+            dist/SHA256SUMS.txt
